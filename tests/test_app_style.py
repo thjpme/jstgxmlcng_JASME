@@ -475,7 +475,7 @@ def test_refs_in_back_app_reported(meta, journal, tmp_path):
     assert len(res.plan.refs) == 1 and len(res.plan.app_ref_paras) == 2
     act = _act(res, "app_place")
     assert "資料「資料1　途中」の中に、「参考文献」スタイルの段落が 2 件あります" in act.box_detail
-    assert "そのままでよい" in act.box_detail and "引用文献の後ろ（英文要旨の後ろ）へ移して" in act.box_detail
+    assert "そのままでよい" in act.box_detail and "最後の文献の後ろ（テンプレートでは英文要旨（英文要約）の後ろ）へ移して" in act.box_detail
     assert "（2 か所。10 章）" in act.checklist
 
 

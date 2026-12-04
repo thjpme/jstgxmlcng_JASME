@@ -513,7 +513,7 @@ def app_place_items(r) -> tuple:
         name = f"資料「{esc(a.title.text_only().strip(), 20)}」" if a.title is not None else f"資料{k}（見出しのない資料）"
         items.append(f"{name}の中に、「参考文献」スタイルの段落が {len(refs)} 件あります（{_para_samples(rows(refs))}）。"
                      "資料の中の文章や小見出しに付いたスタイルなら、そのままでよい（XML では資料の段落として出ています）。引用文献の途中に"
-                     "資料見出しがあって、後ろの文献が資料に入ったのなら、Word で資料を引用文献の後ろ（英文要旨の後ろ）へ移して、"
+                     "資料見出しがあって、後ろの文献が資料に入ったのなら、Word でその資料見出しから後ろの資料だけを、最後の文献の後ろ（テンプレートでは英文要旨（英文要約）の後ろ）へ移して、"
                      "変換し直してください。")
     for src in plan.app_text_heads:
         if src not in plan.paras:
