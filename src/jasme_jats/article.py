@@ -398,9 +398,13 @@ class ArticlePlan:
     # 図形（テキストボックス・グループ図形）の中の「資料見出し」スタイルの段落 ID。資料の始まりにしない（図形の中身の扱いは今までどおり）。
     # 要確認 app_place で、Word で見出しを図形の外の段落にするよう知らせる
     app_in_shape: list = field(default_factory=list)
-    # 文字のない（画像だけなどの）「資料見出し」スタイルの段落 ID。資料の見出しにせず、その場所の扱いで出す（引用文献などの後ろで資料の
-    # 前なら、そこから見出しのない資料を始めて中身にする）。要確認 app_place
-    app_textless: list = field(default_factory=list)
+    # 文字のない（画像だけなどの）「資料見出し」スタイルの段落。資料の見出しにせず、資料の前（英文要旨の後ろ・引用文献などの後ろ）なら
+    # そこから見出しのない資料を始めて中身にする。要確認 app_place。
+    # 段落 ID -> 場所（start_en・start_back: 資料の前なので、そこから見出しのない資料を始めた〈英文要旨の後ろ・引用文献などの後ろ〉、
+    # in_app: 資料の中の図など、body: 本文の段落）
+    app_textless: dict = field(default_factory=dict)
+    # 引用文献などの後ろの資料（AppNode.place のあるもの）の中の「参考文献」スタイルの段落 ID（文献が資料に入ったかもしれない。要確認 app_place）
+    app_ref_paras: list = field(default_factory=list)
     # 引用文献などの後ろの資料の中の、文字だけの後付けの見出し（「付記」「注」など。back_heading_by_text）の段落 ID。資料の中身のまま
     # 出し、要確認 app_place で、後付けの見出しならそのスタイルを付けるよう知らせる
     app_text_heads: list = field(default_factory=list)

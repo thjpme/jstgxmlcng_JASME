@@ -81,6 +81,8 @@ TWICE_ROLE_WHY = "同じ段落に区切りの指定が 2 つ以上あり、ど�
 # （所有者の決定 5: Word のスタイルで直せるものは AI の回答で直さない。boundary_problem）
 STYLE_APP_WHY = ("「資料見出し」スタイルで資料の見出しにした段落なので、AI の回答では変えない（資料の見出しでなければ、Word でこの段落の"
                  "スタイルを直して変換し直す）")
+TEXTLESS_APP_WHY = ("文字のない「資料見出し」スタイルの段落なので、AI の回答では資料の区切りを変えない（Word で見出しの文字のある段落に"
+                    "「資料見出し」スタイルを付けるか、この段落を本文のスタイルにして変換し直す）")
 OUTSIDE_APP_WHY = ("引用文献などの後ろの「資料見出し」スタイルの資料の中の段落なので、資料の区切りを指定できない（Word で資料を英文要旨の"
                    "後ろに移して変換し直す）")
 AFTER_STYLE_APP_WHY = ("前に「資料見出し」スタイルの資料があり、英文要旨はそこで終わっているので、英文要旨の続きにはできない（前の資料の"
@@ -2389,6 +2391,8 @@ def boundary_problem(p, plan: ArticlePlan, role: str) -> str:
     if p.src in plan.app_style_titles:
         # 「資料見出し」スタイルで決まった資料の見出し（著者の明示）。同じ判断（資料の見出し）だけは「変えるものがない」
         return SAME_ROLE_WHY if role == "app_heading" else STYLE_APP_WHY
+    if p.src in plan.app_textless:
+        return TEXTLESS_APP_WHY
     if p.src in outside_app_srcs(plan):
         return OUTSIDE_APP_WHY
     if p.is_blank:

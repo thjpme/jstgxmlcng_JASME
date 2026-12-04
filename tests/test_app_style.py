@@ -309,23 +309,33 @@ def _image_doc(path, where):
 
 @pytest.mark.parametrize("where", ["en", "back"])
 def test_image_only_style_paragraph_not_title(meta, journal, tmp_path, where):
-    """M1: 文字のない（画像だけの）「資料見出し」スタイルの段落は資料の見出しにしない。英文要旨の後ろの資料の前なら今までの扱い
-    （英文要旨の段落の画像）、引用文献の後ろなら、そこから見出しのない資料を始めて中身の図にする（引用文献の段落にすると画像を
-    入れる場所がなくなる）。画像は落とさない。要確認 app_place の「文字のない」項目。"""
+    """M1・N1: 文字のない（画像だけの）「資料見出し」スタイルの段落は資料の見出しにしない。英文要旨の後ろでも引用文献の後ろでも、
+    資料の前なら、そこから見出しのない資料を始めて中身の図にする（英文要旨・引用文献に入れない。資料を移しても移さなくても XML の
+    資料が同じ）。画像は落とさない。要確認 app_place の「文字のない」項目（場所に合った直し方）。"""
     res = _convert(_image_doc(tmp_path / f"{where}.docx", where), meta, journal, tmp_path / where)
     _ok(res)
     plan = res.plan
     src = next(s for s, p in plan.paras.items() if p.images and plan.region.get(s) in ("front_en", "app"))
-    assert plan.app_textless == [src]
+    assert plan.app_textless == {src: f"start_{where}"}
     assert not res.lost_images
     assert _xml(res).find(".//app/title/inline-graphic") is None
-    if where == "back":
-        assert len(plan.apps) == 1 and plan.apps[0].title is None and plan.apps[0].place == "refs"
-        assert _xml(res).find(".//app/fig") is not None and len(plan.refs) == 1
-    else:
-        assert not plan.apps and any(q.src == src for q in plan.abstract)
+    assert len(plan.apps) == 1 and plan.apps[0].title is None and plan.apps[0].styled
+    assert plan.apps[0].place == ("refs" if where == "back" else "")
+    assert _xml(res).find(".//app/fig") is not None and len(plan.refs) == 1
+    assert not any(q.src == src for q in plan.abstract)
+    assert _apps(res) == [("", "画像の後ろの段落。")]
     act = _act(res, "app_place")
     assert act is not None and "文字のない「資料見出し」スタイルの段落" in act.box_detail
+    assert "見出しの文字のある段落に「資料見出し」スタイルを付けて" in act.box_detail
+    assert ("そこから後ろが英文要旨に入る" if where == "en" else "そこから後ろが引用文献などの節") in act.box_detail
+    # 手順 images の場所: 前の章（Abstract・引用文献）ではなく、見出しのない資料の中
+    from jasme_jats.report import slot_where
+    assert [slot_where(res, sl) for sl in plan.slots] == ["資料1（見出しのない資料）の最初"]
+    # AI の回答でも、この段落の区切りは変えない
+    if where == "en":
+        res2 = _manual(tmp_path / f"{where}.docx", [(src, "資料の見出し")], meta, journal, tmp_path / "ai")
+        why = {op["src"]: w for op, w in res2.ai.rejected if op.get("op") == "boundary"}
+        assert why[src] == ai_assist.TEXTLESS_APP_WHY
 
 
 def test_request_unchanged_for_old_template(journal):
@@ -365,6 +375,8 @@ def test_empty_app_reported(meta, journal, tmp_path):
     for t in ("資料1　一つ目", "資料2　二つ目", "資料4　最後"):
         assert f"資料「{t}」" in act.box_detail
     assert act.box_detail.count("に中身がありません") == 3 and "2 行目を本文のスタイル" in act.box_detail
+    assert "1 行にまとめる" in act.box_detail and "1 つの段落" not in act.box_detail
+    assert "（3 か所。10 章）" in act.checklist      # 項目の数ではなく、中身のない資料の数
 
 
 def test_back_text_app_same_as_moved(meta, journal, tmp_path):
@@ -419,3 +431,57 @@ def test_fn_span_stops_in_back_app(journal, tmp_path):
     (note,) = plan.fn_guess_span
     assert plan.fn_guess_span[note] == [_src(plan, "1) 架空の注である。")]
     assert plan.fn_guess_notes == [note]
+
+
+# ----------------------------------------------------------------------------- 点検 2 回目の指摘（N1〜N3）
+def test_undo_guidance_really_undoes(meta, journal, tmp_path):
+    """N2: 文字の形・見出しのスタイルから推定した資料の始まりを取り消す案内のとおりにすると、本当に取り消せる。
+    - 引用文献の後ろの資料の中の「資料2　…」: 案内は「英文要旨の後ろへ移したうえで AI で取り消す」。引用文献の後ろのままでは AI の
+      回答は使われず（OUTSIDE_APP_WHY）、移した docx では「資料の本文」で前の資料につながる。
+    - 英文要旨の後ろの、見出しのスタイル（章見出し）から推定した最初の資料: 案内は「スタイルを英文要旨のスタイルにする」。そのとおりに
+      直した docx では資料にならない。"""
+    parts = [para(A, "資料1　後付け"), para(S["body"], "中身1。"), para(S["body"], "資料2　文字の形の見出し"), para(S["body"], "中身2。")]
+    back_path = mf.make_app_style(tmp_path / "b.docx", refs=parts, appendix=[])
+    back = _convert(back_path, meta, journal, tmp_path / "b")
+    two = back.plan.apps[1].title.src
+    sus = next(s for s in back.plan.style_suspects if s.kind == "app_style")
+    assert "英文要旨（英文要約）の後ろへ移したうえで、AI の仕上げで資料の始まりを取り消す" in sus.how
+    d = next(d for d in back.plan.decisions if d.src == two and "資料の見出しとした" in d.message)
+    assert "英文要旨（英文要約）の後ろへ移したうえで、AI の仕上げで資料の始まりを取り消す" in d.message
+    res = _manual(back_path, [(two, "資料の本文")], meta, journal, tmp_path / "bai")
+    assert {op["src"]: w for op, w in res.ai.rejected if op.get("op") == "boundary"}[two] == ai_assist.OUTSIDE_APP_WHY
+    moved_path = mf.make_app_style(tmp_path / "m.docx", refs=[], appendix=parts)
+    two_m = _convert(moved_path, meta, journal, tmp_path / "m").plan.apps[1].title.src
+    res = _manual(moved_path, [(two_m, "資料の本文")], meta, journal, tmp_path / "mai")
+    assert [b.src for b in res.ai.boundaries] == [two_m]
+    assert _apps(res) == [("資料1　後付け", "中身1。資料2　文字の形の見出し中身2。")]
+    # 見出しのスタイルから推定した最初の資料
+    sec = _convert(mf.make_app_style(tmp_path / "s.docx", refs=[], appendix=[para(S["sec1"], "ワークシート"), para(S["body"], "問い。")]),
+                   meta, journal, tmp_path / "s")
+    sus = next(s for s in sec.plan.style_suspects if s.kind == "app_style")
+    assert "この段落のスタイルを英文要旨（英文要約）のスタイルにする" in sus.how and "前の資料" not in sus.how
+    fixed = _convert(mf.make_app_style(tmp_path / "f.docx", refs=[], appendix=[para(S["abs"], "ワークシート"), para(S["body"], "問い。")]),
+                     meta, journal, tmp_path / "f")
+    assert not fixed.plan.apps
+
+
+def test_refs_in_back_app_reported(meta, journal, tmp_path):
+    """N3: 引用文献の途中の資料見出しの後ろの「参考文献」スタイルの段落が資料に入るとき、動作は変えず、要確認 app_place のその資料の
+    項目に件数と、断定しない直し方を添える。"""
+    refs = [para(A, "資料1　途中"), para(S["ref"], "試験次郎（2020）．「後ろの文献」．『架空誌』，第1巻，pp.1-2．"),
+            para(S["ref"], "試験三郎（2021）．「さらに後ろ」．『架空誌』，第2巻．")]
+    res = _convert(mf.make_app_style(tmp_path / "r.docx", refs=refs, appendix=[]), meta, journal, tmp_path / "o")
+    _ok(res)
+    assert len(res.plan.refs) == 1 and len(res.plan.app_ref_paras) == 2
+    act = _act(res, "app_place")
+    assert "資料「資料1　途中」の中に、「参考文献」スタイルの段落が 2 件あります" in act.box_detail
+    assert "そのままでよい" in act.box_detail and "引用文献の後ろ（英文要旨の後ろ）へ移して" in act.box_detail
+    assert "（2 か所。10 章）" in act.checklist
+
+
+def test_many_misplaced_counted(meta, journal, tmp_path):
+    """することの一覧の件数は、項目の数ではなく段落・資料の数（同じ種類を 1 項目にまとめても件数が分かる）。"""
+    refs = [x for k in range(1, 4) for x in (para(A, f"資料{k}　後付け"), para(S["body"], f"中身{k}。"))]
+    res = _convert(mf.make_app_style(tmp_path / "c.docx", refs=refs, appendix=[]), meta, journal, tmp_path / "o")
+    act = _act(res, "app_place")
+    assert act.box_detail.count("\n・") == 1 and "（3 か所。10 章）" in act.checklist

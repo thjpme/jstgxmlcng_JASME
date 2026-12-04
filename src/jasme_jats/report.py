@@ -149,6 +149,14 @@ def slot_where(r, slot) -> str:
     plan = r.plan
     heading, para = text_before(plan, slot.src, slot)
     chapter = f"章「{_head(heading)}」" if heading is not None else ""
+    # 「資料見出し」スタイルで始めた見出しのない資料（表・文字のない段落から始めたもの。0.39.0）の中: 前の章（引用文献など）ではなく、
+    # その資料の中と書く（見出しのある資料の中は、資料の見出しが章の見出しになる）
+    untitled = _untitled_app_of(plan, slot)
+    if untitled is not None:
+        n, own = untitled
+        chapter = f"資料{n}（見出しのない資料）"
+        if para is not None and para.src not in own:
+            para = None
     if slot.caption is not None:
         return chapter
     # 図形の中身から組んだ図（float_id のある <fig>）は、図を置いた位置の前の段落で書く（機械的な配置ではアンカー段落の前に
@@ -162,6 +170,20 @@ def slot_where(r, slot) -> str:
         chapter = ""
     where = "の段落の中" if slot.place == "inline" and para is own else "の段落の後ろ"
     return f"「{_head(para)}」{where}" + (f"（{chapter}）" if chapter else "")
+
+
+def _untitled_app_of(plan, slot):
+    """置き場所 slot が、「資料見出し」スタイルで始めた見出しのない資料（AppNode.styled で title が None）の中にあれば、
+    (資料の番号, その資料の段落 ID の集合)。なければ None。"""
+    from .structure import Classifier
+    for n, app in enumerate(plan.apps, 1):
+        if not app.styled or app.title is not None:
+            continue
+        own = {q.src for c in app.children for q in Classifier.node_paras(c)}
+        nodes = [c for c in app.children]
+        if slot.src in own or any(getattr(c, "slot", None) is slot for c in nodes):
+            return n, own
+    return None
 
 
 def decoration_where(r, img, anchor_src: str = "") -> str:
@@ -420,13 +442,14 @@ def empty_apps(plan) -> list:
 
 
 def app_place_items(r) -> tuple:
-    """要確認 app_place の項目（文の一覧）と見出し。項目がなければ ([], "")。0.39.0。
+    """要確認 app_place の項目（文の一覧）と見出しと件数（段落・資料の数。することの一覧の行に使う）。なければ ([], "", 0)。0.39.0。
 
     - 引用文献などの後ろの資料（plan.app_misplaced の body でないもの）: 資料として出したこと、このままでも登載できること、テンプレートに
       合わせるときの直し方。
     - 本文の中のもの（app_misplaced の body）: 資料にしていないこと、資料の見出しなら移す・でなければ本文のスタイルにする、の両方。
-    - 図形の中のもの（plan.app_in_shape）、文字のないもの（plan.app_textless）、中身のない資料（empty_apps）、資料の中の文字だけの
-      後付けの見出し（plan.app_text_heads）。
+    - 図形の中のもの（plan.app_in_shape）、文字のないもの（plan.app_textless。場所ごとに、直して解決する直し方だけを書く）、中身のない
+      資料（empty_apps）、引用文献などの後ろの資料の中の「参考文献」スタイルの段落（plan.app_ref_paras。資料ごと。断定しない）、資料の中の
+      文字だけの後付けの見出し（plan.app_text_heads）。
     """
     from .structure import exact_back_heading, loose_back_heading
     plan = r.plan
@@ -434,9 +457,10 @@ def app_place_items(r) -> tuple:
     mis = [(s, k) for s, k in plan.app_misplaced.items() if s in plan.paras]
     as_app = rows([s for s, k in mis if k != "body"])
     in_body = rows([s for s, k in mis if k == "body"])
-    shape, textless = rows(plan.app_in_shape), rows(plan.app_textless)
+    shape = rows(plan.app_in_shape)
     empty = [a for a in empty_apps(plan)]
     items, kinds = [], set()
+    count = len(as_app) + len(in_body) + len(shape)       # することの一覧の件数（項目の数ではなく段落・資料の数）
     if as_app:
         kinds.add("place")
         items.append(f"引用文献などの後ろの「資料見出し」スタイルの資料 {len(as_app)} 件（{_para_samples(as_app)}）は、XML に資料（付録）として"
@@ -452,33 +476,69 @@ def app_place_items(r) -> tuple:
         items.append(f"図形（テキストボックス・グループ図形）の中の「資料見出し」スタイルの段落 {len(shape)} 件（{_para_samples(shape)}）は、"
                      "資料の始まりにしていません（図形の中身は今までどおり扱っています）。資料の見出しなら、Word で見出しを図形の外の段落に"
                      "出して「資料見出し」スタイルを付け、変換し直してください。")
-    if textless:
+    for where in ("start_en", "start_back", "in_app", "body"):
+        tl = rows([s for s, w in plan.app_textless.items() if w == where])
+        if not tl:
+            continue
         kinds.add("textless")
-        items.append(f"文字のない「資料見出し」スタイルの段落 {len(textless)} 件（{_para_samples(textless)}）は、資料の見出しにしていません"
-                     "（その場所の段落として出しています。引用文献などの後ろでは、そこから見出しのない資料にしています）。画像などの段落に"
-                     "付いたスタイルなら、Word でその段落のスタイルを本文のスタイルに直してください。")
+        count += len(tl)
+        head = f"文字のない「資料見出し」スタイルの段落 {len(tl)} 件（{_para_samples(tl)}）は、資料の見出しにしていません。"
+        fix = "資料の見出しなら、Word で見出しの文字のある段落に「資料見出し」スタイルを付けてください。"
+        if where.startswith("start"):
+            into = "英文要旨" if where == "start_en" else "引用文献などの節（画像を入れる場所がなくなります）"
+            items.append(head + "そこから見出しのない資料として、画像などを資料の中に出しています（このままでも登載できます）。" + fix
+                         + f"見出しでなければ、その段落のスタイルを本文のスタイルに直すと、そこから後ろが{into}に入るので、資料の見出しの"
+                         "段落を別に置いてください。")
+        elif where == "in_app":
+            items.append(head + "資料の中身（図など）として出しています。" + fix
+                         + "見出しでなければ、Word でその段落のスタイルを本文のスタイルに直してください（XML は同じです）。")
+        else:
+            items.append(head + "本文の段落として出しています。見出しでなければ、Word でその段落のスタイルを本文のスタイルに直して"
+                         "ください（XML は同じです）。資料の見出しなら、資料ごと英文要旨の後ろへ移して、見出しの文字のある段落に"
+                         "「資料見出し」スタイルを付けてください。")
     for a in empty:
         kinds.add("empty")
+        count += 1
         items.append(f"資料「{esc(a.title.text_only().strip(), 20)}」（{a.title.src}）に中身がありません（見出しを 2 行に分けて両方に"
-                     "「資料見出し」スタイルを付けた場合は、Word で 1 つの段落にするか、2 行目を本文のスタイルにしてください）。")
+                     "「資料見出し」スタイルを付けた場合は、Word で 1 行にまとめるか、2 行目を本文のスタイルにしてください）。")
+    for k, a in enumerate(plan.apps, 1):
+        if not a.place:
+            continue
+        own = {q.src for c in a.children for q in _node_paras(c)}
+        refs = [s for s in plan.app_ref_paras if s in own]
+        if not refs:
+            continue
+        kinds.add("refs")
+        count += 1
+        name = f"資料「{esc(a.title.text_only().strip(), 20)}」" if a.title is not None else f"資料{k}（見出しのない資料）"
+        items.append(f"{name}の中に、「参考文献」スタイルの段落が {len(refs)} 件あります（{_para_samples(rows(refs))}）。"
+                     "資料の中の文章や小見出しに付いたスタイルなら、そのままでよい（XML では資料の段落として出ています）。引用文献の途中に"
+                     "資料見出しがあって、後ろの文献が資料に入ったのなら、Word で資料を引用文献の後ろ（英文要旨の後ろ）へ移して、"
+                     "変換し直してください。")
     for src in plan.app_text_heads:
         if src not in plan.paras:
             continue
         text = plan.paras[src].text_only()
         kinds.add("text_head")
+        count += 1
         kind = exact_back_heading(text) or loose_back_heading(text)
         style = (_first_style(r.journal, kind, BACK_HEADING_STYLE_DEFAULT.get(kind, "注見出し")) if kind else "")
         items.append(f"資料の中に「{esc(text.strip(), 20)}」という段落があります（{src}）。後付けの見出しなら、Word でその段落に"
                      f"{'「' + style + '」' if style else '後付けの見出しの'}スタイルを付けてください。資料の中の文字ならそのままでよい。")
     if not items:
-        return [], ""
+        return [], "", 0
     if kinds == {"place"}:
         title = APP_PLACE_TITLE
     elif kinds == {"shape"}:
         title = APP_SHAPE_TITLE
     else:
         title = APP_BOTH_TITLE
-    return items, title
+    return items, title, count
+
+
+def _node_paras(node):
+    from .structure import Classifier
+    return Classifier.node_paras(node)
 
 
 def _app_place_action(r):
@@ -487,14 +547,13 @@ def _app_place_action(r):
     どれも XML の文字は docx のまま。和文の冒頭のものは、位置を決められない除外（要確認 excluded_unsure）で知らせるので、ここには
     載せない。
     """
-    items, title = app_place_items(r)
+    items, title, n = app_place_items(r)
     if not items:
         return None
-    n = len(items)
     return Action(
         TO_CHECK, "app_place",
         top=f"> **要確認: {title}（10 章）。**" + "".join(f"\n>\n> - {x}" for x in items),
-        checklist=f"- [ ] **{title}**（{n} 項目。10 章）: 項目ごとに、違っていれば Word で直して変換し直す",
+        checklist=f"- [ ] **{title}**（{n} か所。10 章）: 項目ごとに、違っていれば Word で直して変換し直す",
         box_title=title + "（要確認）",
         box_detail="（レポートの冒頭と 10 章）" + "".join("\n・" + x for x in items),
         cli=f"要確認: {title}（レポートの冒頭と 10 章）。" + "".join("\n  " + x for x in items))
