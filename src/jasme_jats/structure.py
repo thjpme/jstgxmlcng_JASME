@@ -40,8 +40,10 @@ U6 で本体を変えずに移した。これまでどおり、ここからも i
      - 章・節・項の入れ子: nest。段落の位置の説明: compute_locations（node_paras）
   5. 後付け（付記・謝辞・注・引用文献）: build_back（outside_key・back_heading_by_text・note_mark・appendix_heading・formula_node。
      同じ種類の見出しが 2 つになるときは replace_back が plan.structure_conflicts に記録する〈K1〉。注の節の中の表は FnNode.tables
-     に入れる〈表の枝の pending・caption_only・note_table・settle。注に入れられない表は flush が BACK_TABLE_EXCLUDED で除外〉）
-  6. 英文の部分と資料: build_front_en（資料の図キャプションを隣の画像と組む pair_app_figures。outside_key・appendix_heading・appendix_sentence・note_appendix_sentence・
+     に入れる〈表の枝の pending・caption_only・note_table・settle。注に入れられない表は flush が BACK_TABLE_EXCLUDED で除外〉。
+     「資料見出し」スタイル〈APP_TITLE〉の段落・最初の行のセルにそのスタイルの段落がある表〈app_cell〉からは資料〈状態 app。0.39.0〉）
+  6. 英文の部分と資料: build_front_en（資料の始まりと中身は build_back と共有の start_app・add_app_block。「資料見出し」スタイルの段落は
+     文字にかかわらず資料を始める。資料の図キャプションを隣の画像と組む pair_app_figures。outside_key・appendix_heading・appendix_sentence・note_appendix_sentence・
      check_abstract_ja・add_author_en・add_aff_en。英文要旨の見出しが 2 つになるときも replace_back が記録する。題目・著者・
      要旨・資料以外の段落と表は EN_OTHER_EXCLUDED・EN_TABLE_EXCLUDED〈EN_PART_EXCLUSIONS。英文要旨が 1 段落もなければ
      abstract_missing_srcs が要対応 abstract_missing の対象にする〉）
@@ -101,6 +103,11 @@ FRONT_JA_ROLES = {"title", "subtitle", "aff_ja", "author_ja"}
 FRONT_EN_ROLES = {"title_en", "subtitle_en", "author_en", "aff_en", "abstract_heading", "abstract"}
 BACK_HEADINGS = {"notes_heading": "notes", "ack_heading": "ack", "fn_heading": "fn", "ref_heading": "refs"}
 HEADING_LEVEL = {"sec1": 1, "sec2": 2, "sec3": 3}
+# 「資料見出し」スタイルの役割（jasme.toml の [styles]。0.39.0）。資料（付録）の見出しの著者の明示で、文字が「資料」などで始まらなくても
+# 資料を始める（英文要旨の後ろは build_front_en、引用文献などの後ろは build_back。本文の中では資料にせず本文の段落〈build_body〉、和文の
+# 冒頭では位置を決められない除外〈build_front_ja〉）。AI の区切りの指定の役割 app_heading（ai_assist.BOUNDARY_KINDS）とは別の名前にして、
+# スタイルで決まった資料の見出しと AI の指定を混同しない
+APP_TITLE = "app_title"
 
 # 図表の入った図形（キャプション・画像・表のあるテキストボックス・グループ図形）の中の、キャプションでも図表の本体でもない
 # 段落を除外したときの理由（図表の一部とみなす。要確認で知らせる〈report._textbox_figure_text_action〉。文字だけの
@@ -936,7 +943,11 @@ class Classifier:
         # 図キャプションを図の下に置く原稿か（assemble_floats が本文の画像とキャプションの並びから決める。資料の図キャプションと
         # 表のセルの図キャプションも同じ向きで見る）
         self.captions_below = True
-        self.plan = ArticlePlan(lang=journal.lang)
+        # docx に定義された「資料見出し」スタイル（役割 app_title）の名前。なければ ''（旧テンプレートの docx）。資料の見出しを推定で
+        # 始めたときの、スタイルを付ける提案（style_check の app_style）に使う
+        self.app_style_name = next((st.name for st in (getattr(doc, "styles", None) or {}).values()
+                                    if self.mapping.get(st.name) == APP_TITLE), "")
+        self.plan = ArticlePlan(lang=journal.lang, app_style=self.app_style_name)
 
     def style_role(self, para: Para) -> Optional[str]:
         sid = para.style_id
@@ -1005,6 +1016,14 @@ class Classifier:
                 continue
             kept.append((b, role))
         flat = kept
+        # 図形の中の「資料見出し」スタイルの段落は資料の始まりにしない（図形の中身は今までどおり、図・囲み・図の注記などとして扱う。
+        # split_regions と同じく、図形の中では領域を切り替えない）。要確認 app_place で、見出しを図形の外の段落にするよう知らせる
+        plan.app_in_shape = [b.src for b, role in flat
+                             if isinstance(b, Para) and in_shape(b) and not b.is_blank and self.style_role(b) == APP_TITLE]
+        for src in plan.app_in_shape:
+            q = plan.paras[src]
+            plan.warnings.append(f"{src}: 図形の中に「{q.style_name}」スタイルの段落「{_para_text(q).strip()[:20]}」があります。"
+                                 "資料の始まりにはしていません（図形の中身として扱いました）")
         # 文字だけのテキストボックスの判定（text_only・near_image）に使う: テキストボックスごとの最上位の要素と、図形の外の
         # 最上位の段落・表の並び
         for b, role in flat:
@@ -1081,7 +1100,8 @@ class Classifier:
         その段落が資料の見出し（appendix_heading）でなければ、注の節ではなく本文の続きとして、その「注」の段落から見出しの前までを
         本文に戻し、判断の一覧に記録して要確認で知らせる（点検の K5・F10・G2。fn_guess）。「注」の直後が注の番号で始まるか
         （note_list_follows）は戻すかどうかの条件にせず、知らせの文に使うだけにする（注の番号で始まる表の注〈「1) 数値は平均である。」〉
-        の後ろに章見出しが続く原稿も戻す）。資料の見出しが続いたときは、今までどおり注の節として扱う。文字から推定した注の節の中に
+        の後ろに章見出しが続く原稿も戻す）。資料の見出しが続いたときは、今までどおり注の節として扱う（「資料見出し」スタイルの段落〈0.39.0〉では
+        注の節を終え〈build_back がそこから資料を始める〉、後ろの資料の中の見出しのスタイルの段落で本文に戻さない）。文字から推定した注の節の中に
         注の一覧に見えない段落が続いたまま後付けの見出し（または文書の終わり）に着いたときは、注の節として扱ったまま、要確認で
         知らせる（plan.fn_guess_checks。check_fn_guess）。ブロックは段落でも表でもよい（表の識別子は tid。block_id）。
         文字から注の見出しと推定した「注」ごとに、その段落を「注見出し」スタイルにしたときに注の一覧に入る段落を plan.fn_guess_span に
@@ -1114,6 +1134,11 @@ class Classifier:
             if fn_guess is not None and state == "back" and not in_shape(b) and not blank_para:
                 if role in BACK_HEADINGS or (isinstance(b, Para) and self.back_heading_by_text(b, role) not in (None, "fn_heading")):
                     self.check_fn_guess(regions["back"][fn_guess:], f"後ろの後付けの見出し {block_id(b)}")    # 引用文献・付記・謝辞などの見出しが続く: 本当の注の節
+                    fn_guess = None
+                elif role == APP_TITLE and isinstance(b, Para):
+                    # 「資料見出し」スタイルの段落: build_back が資料を始める（注の節はここまで）。後ろの資料の中の見出しのスタイルの
+                    # 段落で、資料ごと本文に戻さない
+                    self.check_fn_guess(regions["back"][fn_guess:], f"後ろの「資料見出し」スタイルの段落 {b.src}")
                     fn_guess = None
                 elif role in HEADING_LEVEL and isinstance(b, Para) and not appendix_heading(_para_text(b)):
                     listed = self.note_list_follows(regions["back"][fn_guess + 1:])      # 知らせの文の材料（戻すかどうかには使わない）
@@ -1269,6 +1294,9 @@ class Classifier:
         if heading:
             for head in fn_open:
                 fn_open[head] = heading == "fn_heading"
+        elif role == APP_TITLE and not b.is_blank:
+            for head in fn_open:
+                fn_open[head] = False   # 「資料見出し」スタイルの段落から後ろは資料（build_back）で、注の節に入らない
         elif not b.is_blank:
             for head, in_fn in fn_open.items():
                 if in_fn:
@@ -1337,7 +1365,7 @@ class Classifier:
         候補は、図形の外の、役割 sec1・normal・p の段落（AI の区切りの指定のある段落を除く）で、完全一致（exact_back_heading）では合わず、
         back_heading_key の文字が引用文献・謝辞・付記の見出しの語と完全に一致するもの（注は完全一致のまま。「【注】」まで広げると、
         文字から推定する注の節〈fn_guess〉が本文の中の表の注で動くため）。受け入れる条件（すべて）:
-        (g1) 後ろ（次の後付けの見出し〈スタイルで決まったものか完全一致の文字のもの〉か、英文の部分の役割の段落・表まで）に、スタイルで
+        (g1) 後ろ（次の後付けの見出し〈スタイルで決まったものか完全一致の文字のもの〉か「資料見出し」スタイルの段落〈0.39.0〉か、英文の部分の役割の段落・表まで）に、スタイルで
         決まった見出し（sec1〜sec3。資料の見出し〈appendix_heading〉を除く）と、役割 normal で番号の形から見出しと推定する段落がない
         （役割 ref・fn の段落は数えない）。(g2) 後ろ（英文の部分まで）に、同じ種類の後付けの見出し（スタイルで決まったものか完全一致の文字の
         もの）がなく、前に同じ種類のスタイルで決まった見出し・完全一致の文字の見出しがなく、同じ種類の候補がほかにない（2 つ以上あれば、
@@ -1386,6 +1414,9 @@ class Classifier:
                         why = why or f"後ろに同じ{name}の見出し {x.src} があるので"
                         break
                     open_ = False           # (g1) は次の後付けの見出しまで。(g2) は英文の部分まで見る
+                    continue
+                if xrole == APP_TITLE and not in_shape(x):
+                    open_ = False           # 「資料見出し」スタイルの段落から後ろは資料（build_back）。資料の中の見出しは (g1) に数えない
                     continue
                 if open_ and not why and ((xrole in HEADING_LEVEL and not appendix_heading(_para_text(x)))
                                           or (xrole == "normal" and self.guess_heading(x, strict=False))):
@@ -1537,6 +1568,13 @@ class Classifier:
             # （仮に置く位置。place_floats）
             out = raw.get(id(b), flat)
             if isinstance(b, Table):
+                cell = self.app_cell(b) if not in_shape(b) else None
+                if cell is not None:
+                    # 最初の行のセルに「資料見出し」スタイルの段落がある本文の表: 本文の中では資料にせず、表のまま出して知らせる
+                    # （要確認 app_place。本文の中の「資料見出し」スタイルの段落と同じ扱い）
+                    plan.app_misplaced[cell.src] = "body"
+                    plan.warnings.append(f"{cell.src}: 本文の表の中に「{cell.style_name}」スタイルの段落「{_para_text(cell).strip()[:20]}」"
+                                         "があります。資料にせず、本文の表として出力しました")
                 out.append(("table", b))
                 for tp in b.paragraphs():
                     plan.region[tp.src] = "body"
@@ -1561,7 +1599,20 @@ class Classifier:
             if b.is_blank:
                 plan.exclude_blank(b)
                 continue
-            if role in ("normal", None) or role not in BODY_ROLES | {"table"}:
+            if role == APP_TITLE:
+                # 本文の中の「資料見出し」スタイルの段落（テンプレートでは、資料は英文要旨の後ろ）。本文の中では資料の終わりを決められず、
+                # 後ろの章・図表まで資料に入れることになるので、資料にせず本文の段落として出し（見出しの推定もしない）、要確認 app_place で
+                # 知らせる（Word で資料を英文要旨の後ろに移す）。図形の中の段落は知らせない（split_regions と同じく、図形の中では領域を見ない）
+                role = "p"
+                if not in_shape(b):
+                    plan.app_misplaced[b.src] = "body"
+                    head = _para_text(b).strip()[:20]
+                    plan.decide("mechanical", "style", b.src,
+                                f"「{b.style_name}」スタイルの段落「{head}」が本文の中にある。資料は英文要旨の後ろに置くので、本文の中では"
+                                "資料にせず、本文の段落として出した（資料なら、Word で資料を英文要旨の後ろに移して変換し直す）")
+                    plan.warnings.append(f"{b.src}: 本文の中に「{b.style_name}」スタイルの段落「{head}」があります。資料にせず、"
+                                         "本文の段落として出力しました")
+            elif role in ("normal", None) or role not in BODY_ROLES | {"table"}:
                 guessed = self.body_heading_guess(b, role)
                 if guessed:
                     role = guessed
@@ -3313,9 +3364,19 @@ class Classifier:
                    for x in srcs[first + 1:last])
 
     def build_back(self, items):
+        """後付け（付記・謝辞・注・引用文献）の段落を節に分ける。
+
+        「資料見出し」スタイル（役割 APP_TITLE）の段落から、資料（AppNode。plan.apps に docx の順で入る。英文要旨の後ろの資料より前）を
+        始める（状態 "app"。0.39.0）。資料は、次の「資料見出し」スタイルの段落、後付けの見出しのスタイル（付記・謝辞・注・参考文献見出し。
+        文字から推定した見出しでは切らない）か、英文の部分の始まり（この領域の終わり）まで続く。資料の中の段落・表は、英文要旨の後ろの
+        資料と同じ処理（add_app_block。図キャプションは pair_app_figures）。資料の中の図形は資料の中に出す（英文要旨の後ろの資料と同じ）。
+        位置がテンプレートと違うことは plan.app_misplaced に記録して要確認 app_place で知らせる。スタイルのない、文字の形だけの資料の
+        見出しは、今までどおり資料にせず知らせるだけ（plan.app_after_refs。決定事項 8(b)）。
+        """
         plan = self.plan
         state = None
         current_fn = None
+        app = None          # 状態 "app" のときの資料（AppNode）
         # 注の節の中の表（FnNode.tables）。注にまだ入れていない表 [(キャプションの段落か None, Table)]（docx の順）: 注の見出しの後ろで
         # 注がまだ始まっていないときの表と、キャプションだけの注の候補（caption_only）の前の表
         pending = []
@@ -3361,13 +3422,33 @@ class Classifier:
             pending.clear()
 
         for k, (b, role) in enumerate(items):
-            key = self.outside_key(b) if in_shape(b) else ""
+            key = self.outside_key(b) if in_shape(b) and state != "app" else ""
             if key:
                 # 本文の外（引用文献・注など）の段落に結び付いた図形の中身は、その領域の段落にしない（N7）。状態を変えずに飛ばし、
-                # 記録する（classify が組み立て直して、本文の最後に回す）
+                # 記録する（classify が組み立て直して、本文の最後に回す）。資料の中の図形は資料の中に出す
                 self.outside.setdefault(key, state or "back")
                 continue
+            cell = self.app_cell(b) if isinstance(b, Table) and not in_shape(b) else None
+            if cell is not None or (role == APP_TITLE and not b.is_blank and not in_shape(b)):
+                # 「資料見出し」スタイルの段落か、最初の行のセルにそのスタイルの段落がある表: ここから資料（テンプレートの位置
+                # 〈英文要旨の後ろ〉と違うので要確認 app_place）。表から始めた資料は見出しが空で、セルの文字は表の中に出る（英文要旨の
+                # 後ろの、見出しのない表の資料と同じ形。セルの文字を見出しに移さない）
+                if pending and current_fn is not None:
+                    settle(current_fn)
+                flush()
+                current_fn = None
+                head = cell if cell is not None else b
+                where = APP_PLACE.get(state, "後付け")
+                app = self.start_app(None if cell is not None else b, True, state or "back", head)
+                state = "app"
+                plan.warnings.append(f"{head.src}: {where}の後ろに、「{head.style_name}」スタイルの段落「{_para_text(head).strip()[:20]}」"
+                                     "があります。資料（付録）として出力しました（テンプレートでは、資料は英文要旨の後ろに置きます）")
+                if cell is None:
+                    continue
             if isinstance(b, Table):
+                if state == "app":
+                    self.add_app_block(app, b, "table")
+                    continue
                 if state == "refs":
                     for p in b.paragraphs():
                         if p.is_blank:
@@ -3410,7 +3491,11 @@ class Classifier:
                 plan.region[b.src] = state or "back"
                 plan.exclude_blank(b)
                 continue
-            heading = role if role in BACK_HEADINGS else self.back_heading_by_text(b, role)
+            if state == "app":
+                # 資料の中: 後付けの見出しのスタイルの段落だけが資料を終える（文字から推定した見出しでは切らない）
+                heading = role if role in BACK_HEADINGS else None
+            else:
+                heading = role if role in BACK_HEADINGS else self.back_heading_by_text(b, role)
             if heading:
                 if role not in BACK_HEADINGS:
                     plan.decide("mechanical", "style", b.src,
@@ -3448,11 +3533,19 @@ class Classifier:
                     plan.locations[b.src] = "引用文献（見出し）"
                 if keep_prev:
                     continue            # 空白だけの見出しは除外に記録するだけ。注の途中の状態（表の候補・current_fn）は変えない
+                app = None
                 self._heading_by_text[b.src] = role not in BACK_HEADINGS
                 if pending and current_fn is not None:
                     settle(current_fn)      # キャプションだけの注の候補（表が続かなかった）の前の表は、その注に入れる
                 flush()                     # 次の見出しまでに注が始まらなかった表は除外（要確認）
                 current_fn = None
+                continue
+            if state == "app":
+                plan.region[b.src] = "app"
+                if b.is_blank:
+                    plan.exclude_blank(b)
+                else:
+                    self.add_app_block(app, b, role)
                 continue
             plan.region[b.src] = state or "back"
             if state in APP_PLACE and not b.is_blank and role != "ref" and appendix_heading(_para_text(b)):
@@ -3560,10 +3653,16 @@ class Classifier:
                             plan.exclude(p, EN_AUTHOR_TABLE_OTHER_EXCLUDED)
                     continue
                 if in_abstract or app is not None:
-                    if app is None:
+                    cell = self.app_cell(b) if not in_shape(b) else None
+                    if cell is not None:
+                        # 最初の行のセルに「資料見出し」スタイルの段落がある表: その表から新しい資料を始める（見出しは空で、セルの文字は
+                        # 表の中に出る。セルの文字を見出しに移さない。英文要旨の後ろの、見出しのない表の資料と同じ形）
+                        app = self.start_app(None, True, "", cell)
+                        in_abstract = False
+                    elif app is None:
                         app = AppNode(title=None)
                         plan.apps.append(app)
-                    app.children.append(TableNode(table=b))
+                    self.add_app_block(app, b, "table")
                 else:
                     for p in b.paragraphs():
                         if p.is_blank:
@@ -3584,7 +3683,15 @@ class Classifier:
             # 段落は、今までどおり資料の中の段落）。AI の指定がなければ、ここから資料を始める
             head_text = (in_abstract or app is not None) and appendix_heading(text)
             head_style = in_abstract and app is None and (self.style_role(b) if ai else role) in HEADING_LEVEL
-            if ai and role in ("abstract", "p"):
+            # 「資料見出し」スタイルの段落（APP_TITLE。図形の外）は、文字にかかわらず資料を始める（著者の明示なので推定ではなく、判断の
+            # 一覧に記録しない。文の形の判定もしない）。AI の回答では変えられない（ai_assist.boundary_problem が断る。ここでも AI の指定を
+            # 見ない）。英文要旨の前（題目・著者の間など）にあるときは資料を始めない（後ろの英文要旨が資料に入らないように。位置を
+            # 決められない除外 EN_OTHER_EXCLUDED になる）
+            styled = (in_abstract or app is not None) and not in_shape(b) and self.style_role(b) == APP_TITLE
+            if styled:
+                starts = True
+                ai = False
+            elif ai and role in ("abstract", "p"):
                 starts = False              # AI が資料の見出しではないと指定した（文字・見出しのスタイルより優先）
             elif role == "app_heading":
                 starts = True               # AI が資料の見出しと指定した
@@ -3607,12 +3714,18 @@ class Classifier:
                 in_abstract = False
             if starts:
                 first = app is None
-                app = AppNode(title=b)
-                plan.apps.append(app)
-                plan.region[b.src] = "app"
-                plan.locations[b.src] = f"資料{len(plan.apps)}（見出し）"
+                app = self.start_app(b, styled)
                 in_abstract = False
                 head = text.strip()[:20]
+                if (by_style or by_text) and self.app_style_name:
+                    # 新しいテンプレートの docx（「資料見出し」スタイルがある）で、資料の見出しを推定で始めた: Word でスタイルを付ける提案
+                    # （要確認 style_check。旧テンプレートの docx では出さない）
+                    how = "見出しのスタイル" if by_style else "文字の形（「資料」などで始まる見出しの形）"
+                    plan.style_suspects.append(StyleSuspect(
+                        "app_style", b.src,
+                        f"「{self.app_style_name}」スタイルがなく、{how}から資料の見出しと推定しました",
+                        f"資料の見出しなら、Word でこの段落のスタイルを「{self.app_style_name}」にする（資料でなければ、英文要旨"
+                        f"{'' if first else 'か前の資料'}の段落のスタイルにする）"))
                 if by_style:
                     plan.decide("mechanical", "style", b.src,
                                 f"英文要旨の後ろの、見出しのスタイル「{b.style_name}」の段落「{head}」から資料とした"
@@ -3627,16 +3740,7 @@ class Classifier:
                                 f"資料の見出しでなければ、AI の仕上げで資料の始まりを取り消せる（{back}の続きに戻る）")
                 continue
             if app is not None:
-                plan.region[b.src] = "app"
-                plan.locations[b.src] = f"資料{len(plan.apps)} 第{len(app.children) + 1}要素"
-                if sentence:
-                    self.note_appendix_sentence(b, text, sentence, first=False)
-                if role in HEADING_LEVEL or self.guess_heading(b, strict=False):
-                    self.add_back_para(app.children, b, formula=False, heading=True)   # 資料内の見出しは段落として出力（箇条にしない）
-                elif self.is_image_para(b) and not self.formula_node(b):
-                    app.children.append(FigNode(image_paras=[b]))
-                else:
-                    self.add_back_para(app.children, b)
+                self.add_app_block(app, b, role, sentence)
                 continue
             if role == "title_en":
                 plan.title_en.append(b)
@@ -3664,6 +3768,56 @@ class Classifier:
             else:
                 plan.locations[b.src] = "英文部分"
                 plan.exclude(b, EN_OTHER_EXCLUDED)
+
+    def start_app(self, b: Optional[Para], styled: bool, place: str = "", head: Optional[Para] = None) -> AppNode:
+        """段落 b を見出しにした資料（AppNode。b が None なら見出しのない資料）を始めて plan.apps に足す（英文要旨の後ろ
+        〈build_front_en〉と引用文献などの後ろ〈build_back〉で共有）。styled: 「資料見出し」スタイルで始めた資料（AppNode.styled。
+        plan.app_style_titles に記録する。AI の回答で変えない）。place: テンプレートの位置にない資料の場所の鍵（AppNode.place。
+        plan.app_misplaced に記録する。要確認 app_place）。head: 「資料見出し」スタイルの段落（表から始めた資料ではセルの段落。既定は b）。"""
+        plan = self.plan
+        app = AppNode(title=b, styled=styled, place=place)
+        plan.apps.append(app)
+        if b is not None:
+            plan.region[b.src] = "app"
+            plan.locations[b.src] = f"資料{len(plan.apps)}（見出し）"
+        head = head or b
+        if styled and head is not None:
+            plan.app_style_titles.append(head.src)
+            if place:
+                plan.app_misplaced[head.src] = place
+        return app
+
+    def app_cell(self, t: Table) -> Optional[Para]:
+        """表 t の最初の行のセルの、「資料見出し」スタイル（APP_TITLE）の空白だけでない段落（なければ None）。資料全体を 1 つの表にして、
+        最初の行に見出しを書いた形（その表から資料を始める）。"""
+        if not t.rows:
+            return None
+        for c in t.rows[0].cells:
+            for blk in c.blocks:
+                if isinstance(blk, Para) and not blk.is_blank and self.style_role(blk) == APP_TITLE:
+                    return blk
+        return None
+
+    def add_app_block(self, app: AppNode, b, role: str, sentence: str = ""):
+        """資料 app の中の段落・表 b（役割 role。表は "table"）を足す（英文要旨の後ろ〈build_front_en〉と引用文献などの後ろ〈build_back〉で
+        共有。図キャプションは、すべての資料を組んだ後に pair_app_figures が隣の画像と組む）。資料の中の見出し（章・節・項見出しのスタイル・
+        番号の形の段落、図形の中の「資料見出し」スタイルの段落）は段落として出力し（箇条にしない）、画像だけの段落は図、別行数式は数式、
+        自動番号の段落は箇条（add_back_para）。空白だけの段落は呼ぶ側が除外に記録する。sentence: 資料の見出しの形に合うが文の形なので
+        資料の見出しにしなかった段落の、文の形の名前（appendix_sentence。場所を決めてから判断の一覧に記録する。note_appendix_sentence）。"""
+        if isinstance(b, Table):
+            app.children.append(TableNode(table=b))
+            return
+        plan = self.plan
+        plan.region[b.src] = "app"
+        plan.locations[b.src] = f"資料{len(plan.apps)} 第{len(app.children) + 1}要素"
+        if sentence:
+            self.note_appendix_sentence(b, _para_text(b), sentence, first=False)
+        if role in HEADING_LEVEL or role == APP_TITLE or self.guess_heading(b, strict=False):
+            self.add_back_para(app.children, b, formula=False, heading=True)   # 資料内の見出しは段落として出力（箇条にしない）
+        elif self.is_image_para(b) and not self.formula_node(b):
+            app.children.append(FigNode(image_paras=[b]))
+        else:
+            self.add_back_para(app.children, b)
 
     def pair_app_figures(self):
         """資料（AppNode）の中の図キャプションの段落を、画像と組んで FigNode(caption) にする（修正計画 W1 の 2.3 の D の「資料」。
@@ -3772,11 +3926,13 @@ class Classifier:
         plan.decide("mechanical", "style", b.src,
                     f"英文要旨の段落「{head}」は、かな・漢字が 3 割以上ある（資料などの和文が英文要旨に入っているかもしれない）。"
                     "自動では移していない", applied=False)
+        # 付けるスタイル: docx に「資料見出し」スタイルがあればそれ（新しいテンプレート）、なければ章・節・項見出しのスタイル
+        style = f"「{self.app_style_name}」スタイル" if self.app_style_name else "章・節・項見出しのスタイル"
         if sentence:
             how = (f"この段落は「資料」などで始まりますが、{sentence}の形なので、資料の見出しにしていません。資料の見出しなら、Word で"
-                   "この段落に章・節・項見出しのスタイルを付けて変換し直してください（文字はそのままで資料になります）")
+                   f"この段落に{style}を付けて変換し直してください（文字はそのままで資料になります）")
         else:
-            how = ("資料などの和文なら、Word で資料の見出しの段落に章・節・項見出しのスタイルを付けて（見出しがなければ、資料の前に"
+            how = (f"資料などの和文なら、Word で資料の見出しの段落に{style}を付けて（見出しがなければ、資料の前に"
                    "「資料1」などの見出しを付けて）変換し直してください")
         plan.warnings.append(f"{b.src}: 英文要旨の段落「{head}」に、かな・漢字が 3 割以上あります。{how}")
 

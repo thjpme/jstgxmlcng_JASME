@@ -37,8 +37,11 @@ class UnlinkedRef(NamedTuple):
 # 検出する所: heading_body・heading_guess（番号の形から推定した見出しと、C077 の太字だけの 1 項目の番号つきリスト〈bold_single_lists〉）・
 # back_heading は structure.Classifier.build_body（back_heading の一部は loose_back_headings）、heading_level は build_body が nest の後で
 # 呼ぶ structure.sibling_level_mismatches（同じ番号の系列の見出しの階層の食い違い）、ref_symbol は structure.Classifier.build_back、
-# ref_cont は refparse.ref_continuations、caption_kind は structure.Classifier.caption_kind_suspects（assign_ids から）。quote_like は入れ物だけで、まだ検出しない
-STYLE_SUSPECT_KINDS = ("heading_body", "heading_level", "quote_like", "heading_guess", "ref_symbol", "back_heading", "ref_cont", "caption_kind", "en_in_body")
+# ref_cont は refparse.ref_continuations、caption_kind は structure.Classifier.caption_kind_suspects（assign_ids から）。quote_like は入れ物だけで、まだ検出しない。
+# app_style（0.39.0）: docx に「資料見出し」スタイル（役割 app_title）があるのに、英文要旨の後ろの資料の見出しを文字の形・章・節・項見出しの
+# スタイルから推定で始めた段落（structure.Classifier.build_front_en。Word で「資料見出し」スタイルを付ける提案。旧テンプレートの docx では出さない）
+STYLE_SUSPECT_KINDS = ("heading_body", "heading_level", "quote_like", "heading_guess", "ref_symbol", "back_heading", "ref_cont", "caption_kind", "en_in_body",
+                       "app_style")
 
 
 class StyleSuspect(NamedTuple):
@@ -238,6 +241,10 @@ class BackSec:
 class AppNode:
     title: Optional[Para]
     children: list = field(default_factory=list)
+    # 「資料見出し」スタイルで始めた資料か（見出しの段落か、最初の行のセルにそのスタイルの段落がある表から。0.39.0。AI の回答で変えない）
+    styled: bool = False
+    # テンプレートの位置（英文要旨の後ろ）にない資料の、場所の鍵（引用文献などの後ろは refs・fn・notes・ack・back。英文要旨の後ろは ''）
+    place: str = ""
 
 
 @dataclass(eq=False)
@@ -377,6 +384,18 @@ class ArticlePlan:
     warnings: list = field(default_factory=list)     # 構造の組み立ての警告（pipeline がレポートの 10 章の警告に加える）
     abstract_ja: list = field(default_factory=list)  # 英文要旨の中の、かな・漢字が 3 割以上の段落 ID（自動では移さない。要確認）
     app_after_refs: list = field(default_factory=list)   # 引用文献などの後ろの、資料の見出しと思われる段落 ID（暫定で警告だけ）
+    # 「資料見出し」スタイル（役割 app_title。0.39.0）で始めた資料の見出しの段落 ID（出現順。英文要旨の後ろと、引用文献などの後ろの
+    # どちらも）。スタイルは著者の明示なので、AI の回答では取り消せない・変えられない（ai_assist.boundary_problem）
+    app_style_titles: list = field(default_factory=list)
+    # 「資料見出し」スタイルの段落のうち、テンプレートの位置（英文要旨の後ろ）にないもの: 段落 ID -> 場所の鍵（引用文献などの後ろは
+    # 後付けの節の領域 refs・fn・notes・ack〈資料として出す〉、本文は body〈資料にせず本文の段落として出す〉）。要確認 app_place
+    app_misplaced: dict = field(default_factory=dict)
+    # docx に定義された「資料見出し」スタイル（役割 app_title）の名前。旧テンプレートの docx では ''。資料の見出しを付ける案内
+    # （要確認 abstract_ja・style_check の app_style）を、「資料見出し」スタイルにするか、章・節・項見出しのスタイルにするかを分ける
+    app_style: str = ""
+    # 図形（テキストボックス・グループ図形）の中の「資料見出し」スタイルの段落 ID。資料の始まりにしない（図形の中身の扱いは今までどおり）。
+    # 要確認 app_place で、Word で見出しを図形の外の段落にするよう知らせる
+    app_in_shape: list = field(default_factory=list)
     # 引用文献の中の、年の読めない段落が続く所の最初の段落 ID（refparse.ref_continuations。資料の中身の疑い。要確認 app_after_refs の 1 行。C001）
     ref_yearless_runs: list = field(default_factory=list)
     # 前の文献の続きの疑いの文献の段落 ID（refparse.ref_continuations。3 章の「どこからもリンクされていない文献」の添え書き。C026）

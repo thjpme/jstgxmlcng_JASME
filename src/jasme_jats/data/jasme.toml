@@ -100,6 +100,8 @@ accepted = "採用決定"
 "注本文" = "fn"
 "参考文献見出し" = "ref_heading"
 "参考文献" = "ref"
+# 資料（付録）の見出し（テンプレート 2026-12 の版から。英文要約の後ろに置く。役割の名前は、AI の区切りの指定の app_heading と分ける）
+"資料見出し" = "app_title"
 "heading 1" = "sec1"
 "heading 2" = "sec2"
 "heading 3" = "sec3"

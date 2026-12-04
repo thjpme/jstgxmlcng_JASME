@@ -5,7 +5,7 @@ docx は make_fixtures.front_variant で作る（内容は架空）。知らせ�
 """
 import make_fixtures as mf
 import pytest
-from conftest import ALL_DOCS, TEMPLATE
+from conftest import ALL_DOCS, TEMPLATE, TEMPLATE_NEW
 from lxml import etree
 
 from jasme_jats import frontcheck, report
@@ -94,7 +94,7 @@ def test_authors_missing_not_for_english_article_or_fixtures(tmp_path, journal):
     res = run(tmp_path, journal, meta_en, kind="no_author")
     assert act(res, "authors_missing") is None
     for doc in ALL_DOCS:
-        if doc == TEMPLATE:
+        if doc in (TEMPLATE, TEMPLATE_NEW):     # テンプレートそのもの（著者表の見本の行が残る）
             continue
         r = convert(doc, ArticleMeta.from_dict({"volume": "1", "issue": "1", "fpage": "1", "lpage": "2", "pub_date": "2024-03-31",
                                                 "received": "2023-06-01", "accepted": "2023-11-20"}), journal,

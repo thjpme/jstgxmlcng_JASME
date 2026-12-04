@@ -408,6 +408,52 @@ def images_progress(r) -> tuple:
     return sum(1 for i in need if i.status == "missing"), len(need)
 
 
+APP_PLACE_TITLE = "「資料見出し」スタイルの段落が、英文要旨の後ろ以外にあります"     # 要確認 app_place の見出し（位置が違うだけのとき）
+APP_SHAPE_TITLE = "図形の中に「資料見出し」スタイルの段落があります"                 # 同じ要確認の、図形の中のものだけのときの見出し
+APP_BOTH_TITLE = "「資料見出し」スタイルの段落の位置を確かめてください"              # 同じ要確認の、両方あるときの見出し
+APP_SHAPE_HOW = ("資料の見出しなら、Word で見出しを図形の外の段落（英文要旨の後ろ）に出して「資料見出し」スタイルを付け、"
+                 "変換し直してください。")
+
+
+def _app_place_action(r):
+    """「資料見出し」スタイルの段落のうち、資料の見出しとして扱えなかった・位置がテンプレートと違うもの（0.39.0）。なければ None。
+
+    - テンプレートの位置（英文要旨の後ろ）にないもの（plan.app_misplaced）: 引用文献などの後ろのもの（structure.Classifier.build_back）は
+      資料として出し、本文の中のもの（build_body。本文の表の最初の行のセルのものも）は資料にせず本文のまま出している。
+    - 図形の中のもの（plan.app_in_shape）: 資料の始まりにせず、図形の中身として今までどおり出している（または図の一部として除いている）。
+    どれも XML の文字は docx のまま。直し方は、資料を英文要旨の後ろに移すこと（APP_MOVE_HOW）と、見出しを図形の外に出すこと（APP_SHAPE_HOW）。
+    和文の冒頭のものは、位置を決められない除外（要確認 excluded_unsure）で知らせるので、ここには載せない。
+    """
+    plan = r.plan
+    mis = [(s, k) for s, k in plan.app_misplaced.items() if s in plan.paras]
+    shape = [(s, plan.paras[s].text_only()) for s in plan.app_in_shape if s in plan.paras]
+    if not mis and not shape:
+        return None
+    as_app = [(s, plan.paras[s].text_only()) for s, k in mis if k != "body"]
+    in_body = [(s, plan.paras[s].text_only()) for s, k in mis if k == "body"]
+    n = len(mis) + len(shape)
+    done = []
+    if as_app:
+        done.append(f"引用文献などの後ろの {len(as_app)} 件は、XML では資料（付録）として出しています（{_para_samples(as_app)}）")
+    if in_body:
+        done.append(f"本文の中の {len(in_body)} 件は、資料にせず、XML では本文のまま出しています（{_para_samples(in_body)}）")
+    if shape:
+        done.append(f"図形（テキストボックス・グループ図形）の中の {len(shape)} 件は、資料の始まりにしていません（図形の中身は今までどおり"
+                    f"扱っています。{_para_samples(shape)}）")
+    what = "。".join(done) + "。"
+    how = ((f"テンプレートでは、資料は英文要旨の後ろに置きます。{what}{APP_MOVE_HOW}" if mis else what)
+           + (APP_SHAPE_HOW if shape else ""))
+    title = APP_BOTH_TITLE if mis and shape else (APP_PLACE_TITLE if mis else APP_SHAPE_TITLE)
+    fix = ("Word で資料を英文要旨の後ろに移して" if mis else "") + ("見出しを図形の外の段落にして" if shape else "")
+    return Action(
+        TO_CHECK, "app_place",
+        top=f"> **要確認: {title}（10 章）。** {how}",
+        checklist=f"- [ ] **{title}**（{n} 件。10 章）: {fix}変換し直す",
+        box_title=title + "（要確認）",
+        box_detail=f"{how}（レポートの冒頭と 10 章）",
+        cli=f"要確認: {title}（レポートの冒頭と 10 章）。{what}docx で{fix.replace('Word で', '')}変換し直すこと")
+
+
 # PDF と照合しない番号の但し書き（8 章・13.2 で共用）
 NUMBERS_NOT_MATCHED_BODY = ("表のセル・囲み・別行数式の段落と、付記・謝辞・注・引用文献・資料・英文要旨の見出しの番号は PDF と照合しないので、"
                             "Word の形のままです。")
@@ -1706,12 +1752,15 @@ STYLE_SUSPECT_JA = {
                      "（「表」「Table」の頭）のスタイルにする"),
     "en_in_body": ("本文の途中に、英文の部分のスタイルの段落があります。本文として出しました",
                    "本文なら Word で本文のスタイルに直す。英文要旨などなら、引用文献より後ろに移して（英文の部分は論文の最後）"),
+    "app_style": ("「資料見出し」スタイルがなく、資料の見出しと推定しました",
+                  "資料の見出しなら、Word でこの段落のスタイルを「資料見出し」にする"),
 }
 # 機械が挙げても、AI の提案を待たずに直し方が決まっている種類（推奨の手順 ai_finish を出す条件に数えない）
 # （heading_level・heading_guess は、どちらの階層・見出しかを出版版 PDF を見て決められるので、heading_body と同じく AI の提案を待つ種類。
-#  C038・C077。直し方が機械的に決まる ref_symbol・back_heading・ref_cont・caption_kind だけが待たない。caption_kind は番号の頭の文字で
-#  図か表かが決まり〈docx の文字は変えない〉、PDF を見ても直し方は変わらない。C034）
-STYLE_NO_AI_KINDS = ("ref_symbol", "back_heading", "ref_cont", "caption_kind", "en_in_body")
+#  C038・C077。直し方が機械的に決まる ref_symbol・back_heading・ref_cont・caption_kind・en_in_body・app_style だけが待たない。caption_kind は
+#  番号の頭の文字で図か表かが決まり〈docx の文字は変えない〉、PDF を見ても直し方は変わらない。C034。en_in_body は C083。app_style〈0.39.0〉は、
+#  資料の見出しなら「資料見出し」スタイルを付けるだけで、資料の始まりは今の出力と同じ）
+STYLE_NO_AI_KINDS = ("ref_symbol", "back_heading", "ref_cont", "caption_kind", "en_in_body", "app_style")
 STYLE_CHECK_SHOWN = 10      # 要確認 style_check に並べる段落の数（残りは「ほか N か所（2 章）」）
 # AI の回答は段落の役割（謝辞・引用・見出しの階層など）を XML に反映しない（所有者の決定 5）ので、Word での直し方を具体的に書く（点検 review13 回帰 1）
 STYLE_CHECK_HOW = ("見出しや引用・謝辞のスタイルが違うと、J-STAGE の全文で章立てや引用・謝辞の形が変わります。違っていれば、Word でその段落を選び、［ホーム］の"
@@ -3085,19 +3134,22 @@ def _abstract_ja_action(r):
         return None
     n = len(plan.abstract_ja)
     samples = _para_samples([(s, plan.paras[s].text_only()) for s in plan.abstract_ja])
+    # 付けるスタイル: docx に「資料見出し」スタイルがあればそれ（新しいテンプレート。0.39.0）、なければ章・節・項見出しのスタイル
+    style = f"「{plan.app_style}」スタイル" if plan.app_style else "章・節・項見出しのスタイル"
+    short = f"「{plan.app_style}」スタイル" if plan.app_style else "見出しのスタイル"
     return Action(
         TO_CHECK, "abstract_ja",
         top=(f"> **要確認: 英文要旨に、和文と思われる段落が {n} 件あります（10 章）。** 資料・付録などの和文が英文要旨に入っている"
-             "かもしれません。資料なら、Word で資料の見出しの段落に章・節・項見出しのスタイルを付けて（見出しがなければ、資料の前に"
+             f"かもしれません。資料なら、Word で資料の見出しの段落に{style}を付けて（見出しがなければ、資料の前に"
              f"「資料1」「資料（授業プリント）」などの見出しを付けて）、変換し直してください。対象の段落: {samples}"),
-        checklist=(f"- [ ] **英文要旨の中の和文の段落**（{n} 件。10 章）: 資料などの和文なら、Word で資料の見出しに見出しのスタイルを"
+        checklist=(f"- [ ] **英文要旨の中の和文の段落**（{n} 件。10 章）: 資料などの和文なら、Word で資料の見出しに{short}を"
                    "付けて（見出しがなければ見出しを付けて）変換し直す"),
         box_title="英文要旨に和文の段落があります（要確認）",
         box_detail=(f"英文要旨に、かな・漢字が 3 割以上の段落が {n} 件あります。資料・付録などの和文が英文要旨に入っているかもしれません。"
-                    "資料なら、Word で資料の見出しの段落に章・節・項見出しのスタイルを付けて（見出しがなければ、資料の前に「資料1」"
+                    f"資料なら、Word で資料の見出しの段落に{style}を付けて（見出しがなければ、資料の前に「資料1」"
                     f"などの見出しを付けて）から、変換し直してください（レポートの冒頭と 10 章）。\n対象の段落: {samples}"),
-        cli=(f"要確認: 英文要旨に和文と思われる段落が {n} 件あります（レポートの冒頭と 10 章）。資料なら、docx で資料の見出しに見出しの"
-             "スタイルを付けて（見出しがなければ見出しを付けて）変換し直すこと"))
+        cli=(f"要確認: 英文要旨に和文と思われる段落が {n} 件あります（レポートの冒頭と 10 章）。資料なら、docx で資料の見出しに{short}を"
+             "付けて（見出しがなければ見出しを付けて）変換し直すこと"))
 
 
 def _app_after_refs_action(r):
@@ -3990,7 +4042,7 @@ def actions(r) -> list:
                            _table_parts_action, _image_names_action,
                            _upload_action, _meta_dates_action, _meta_corresp_action, _textbox_undecided_action,
                            _textbox_place_action, _textbox_figure_text_action, _authors_missing_action, _unplaced_action, _front_check_action, images_action,
-                           lost_action, _image_same_action, _image_changed_action, lost_autonum_action, _pua_left_action, _abstract_missing_action, _refs_missing_action, _refs_unlinked_action, _style_hidden_action, _emphasis_action, _resultless_field_action, _symbol_action, _abstract_ja_action, _app_after_refs_action, _float_end_action, _style_check_action, _ai_boundary_action, _ai_carried_action, _note_overlap_action, _note_unlinked_action, _float_ref_action, _bibr_dup_action, _link_iri_action,
+                           lost_action, _image_same_action, _image_changed_action, lost_autonum_action, _pua_left_action, _abstract_missing_action, _refs_missing_action, _refs_unlinked_action, _style_hidden_action, _emphasis_action, _resultless_field_action, _symbol_action, _abstract_ja_action, _app_after_refs_action, _app_place_action, _float_end_action, _style_check_action, _ai_boundary_action, _ai_carried_action, _note_overlap_action, _note_unlinked_action, _float_ref_action, _bibr_dup_action, _link_iri_action,
                            _fn_guess_action, _name_split_action, _newline_action)]
     acts = [a for a in head if a is not None] + pdf_actions(r)
     fin = _with_reused(_ai_finish_action(r), r)

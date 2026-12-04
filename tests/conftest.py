@@ -24,7 +24,9 @@ PLACE = FIXTURES / "sample_b3_place.docx"   # 位置を決められない図表�
 OUTSIDE = FIXTURES / "sample_outside.docx"   # 本文の外の段落に結び付いた図形（AI 補完が必要。ALL_DOCS には入れない）
 LINKS = FIXTURES / "sample_links.docx"   # 注・図表へのリンクの規則（注番号が「1)」の書き方の論文。修正計画の D2・M5）
 LINKS_BARE = FIXTURES / "sample_links_bare.docx"   # 同じ規則の、注番号が番号だけの上付きの論文
-ALL_DOCS = [FULL, EDGE, TEMPLATE, NOTES, PDFCHECK, READER, STRUCTURE, CELLS, TABLEFIG, LINKS, LINKS_BARE]
+TEMPLATE_NEW = FIXTURES / "JASME_template_202612.docx"   # 学会のテンプレートの 2026-12 の版（「資料見出し」スタイル。0.39.0）
+APP_STYLE = FIXTURES / "sample_app_style.docx"   # 「資料見出し」スタイルの資料（引用文献の後ろ・英文要旨の後ろ・表から始まる資料）
+ALL_DOCS = [FULL, EDGE, TEMPLATE, NOTES, PDFCHECK, READER, STRUCTURE, CELLS, TABLEFIG, LINKS, LINKS_BARE, TEMPLATE_NEW, APP_STYLE]
 
 
 def write_blank_pdf(path):

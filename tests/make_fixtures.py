@@ -35,6 +35,9 @@ tests/fixtures/sample_links.docx : 注・図表へのリンクの規則の境界
                                    発表1回目・付表1 など）とリンクする参照（前掲表1・乃至・並び・「図表1と表1」の後ろの表1）
 tests/fixtures/sample_links_bare.docx : sample_links と同じ規則の、注番号が番号だけの上付きの論文（「主張である¹」「（試験, 2024）²」と
                                    「4 m²」、上付きの「1-3」「1, 2」、文の括弧を閉じる直前の上付きの「3」＋本文の「）」。注の一覧の番号も上付き）
+tests/fixtures/sample_app_style.docx : 「資料見出し」スタイル（0.39.0。テンプレートの 2026-12 の版）の資料。引用文献の後ろの資料（表・
+                                   図キャプション・画像）、英文要旨の後ろの「資料」で始まらない見出しの資料、最初の行のセルが
+                                   「資料見出し」スタイルの表から始まる資料（make_app_style。部品を差し替えて本文の中・図形の中の形も作る）
 
 tests/fixtures/JASME_template_filled.docx : テンプレートそのままの docx の、著者表の見本の行を架空の著者・所属に書き換えたもの（図の画像の手順だけを
                                    確かめるテストで使う。テンプレートそのままは見本の行が残るので、要対応 front_check が出る）
@@ -2159,6 +2162,63 @@ def front_variant(path, kind="ok", authors=(("架空大学", "試験\u3000六郎
     return path
 
 
+# ----------------------------------------------------------------------------- 「資料見出し」スタイル（0.39.0）
+# テンプレートの 2026-12 の版（tests/fixtures/JASME_template_202612.docx）に加わった段落スタイル「資料見出し」（役割 app_title）。
+# fixture は旧テンプレートから作るので、同じ名前のスタイル（本文〈Body Text〉が基準）を styles.xml に足す
+APP_STYLE_ID = "appTitle"
+APP_STYLE = (f'<w:style w:type="paragraph" w:customStyle="1" w:styleId="{APP_STYLE_ID}"><w:name w:val="資料見出し"/>'
+             f'<w:basedOn w:val="{S["body"]}"/><w:next w:val="{S["body"]}"/><w:qFormat/><w:pPr><w:ind w:firstLineChars="0" w:firstLine="0"/></w:pPr>'
+             '<w:rPr><w:rFonts w:eastAsia="ＭＳ ゴシック"/></w:rPr></w:style>')
+
+
+def app_table(first, rows=(("問い", "答え"), ("架空の問い1", "架空の答え1"))):
+    """最初の行を 1 つのセルの見出し first（段落の XML）にした、資料全体の表（実際の原稿の「参考資料1：…」の形）。"""
+    return table([[cell(first, span=2, width=4000)]] + [[cell(para(S["body"], c)) for c in r] for r in rows])
+
+
+def make_app_style(path, body=None, refs=None, appendix=None, front=None, abstract=None, styles=()):
+    """「資料見出し」スタイルの見本（架空の論文）。既定（tests/fixtures/sample_app_style.docx）:
+    - 引用文献の後ろに「資料見出し」スタイルの「資料A　架空の授業記録」（中に表キャプション・表・図キャプション・画像。資料として出し、
+      要確認 app_place）。後ろに英文の部分。
+    - 英文要旨の後ろに「資料見出し」スタイルの「ワークシート」（「資料」で始まらない見出し。中に段落と、本文スタイルの「資料2」の
+      文字の段落〈文字の形で次の資料を始め、「資料見出し」スタイルを付ける提案 app_style〉）と、最初の行のセルが「資料見出し」
+      スタイルの表（その表から見出しのない資料を始める）。
+    body・refs・appendix(b) で、本文（章見出しから）・引用文献の後ろ・英文要旨の後ろの段落の XML の一覧を差し替えられる。front は
+    和文の副題の後ろ（著者表の前）に足す段落の XML の一覧、abstract は英文要旨の段落の文字の一覧、styles は styles.xml に足す
+    スタイルの定義（w:style の XML）。
+    """
+    b = Builder()
+    b.styles_extra.append(APP_STYLE)
+    b.styles_extra.extend(styles)
+    img = b.add_image("app1.png", png_bytes("Worksheet", size=(400, 200)))
+    A = APP_STYLE_ID
+    out = front_ja(b, "資料見出しの見本", "―架空の論文―", [("架空大学", "試験\u3000六郎")])
+    out[4:4] = list(front or [])
+    out += body or [para(S["sec1"], "１．はじめに"), para(S["body"], "本文の段落である（試験, 2024）。資料Aに授業の記録を示す。")]
+    out.append(para(S["ref_head"], "引用および参考文献"))
+    out.append(para(S["ref"], "試験六郎（2024）．「小さな論文」．『架空誌』，第5巻，pp.9-10．"))
+    out += refs if refs is not None else [
+        para(A, "資料A　架空の授業記録"),
+        para(S["tab_cap"], "表1　架空の発話"),
+        table([[cell(para(S["body"], "T1")), cell(para(S["body"], "架空の発話"))]]),
+        para(S["fig_cap"], "図1　架空の板書"),
+        para(S["body"], drawing(img, 1800000, 900000, 301)),
+        para(S["body"], "授業の記録は以上である。"),
+    ]
+    out += front_en(b, "A Sample of the Appendix Style", "For Checking", [("Rokuro SHIKEN", "Fictional University")],
+                    list(abstract or ["This is a fictional abstract."]))
+    app = appendix(b) if callable(appendix) else appendix
+    out += tail(b, appendix=app if app is not None else [
+        para(A, "ワークシート"),
+        para(S["body"], "架空のワークシートの問い。"),
+        para(S["body"], "資料2　架空の調査票"),
+        para(S["body"], "架空の調査票の問い。"),
+        app_table(para(A, "参考資料3：架空の回答者数")),
+    ])
+    b.save(path, out)
+    return path
+
+
 def make_template_filled(path):
     """テンプレートそのままの docx の、著者表の見本の行（所属１・氏名１・所属２・氏名２）を架空の著者・所属に書き換えたもの。
     テンプレートそのままは見本の行が残っているので、要対応 front_check（テンプレートの見本の行）が出る。図の画像の手順だけを確かめる
@@ -2193,11 +2253,12 @@ if __name__ == "__main__":
     make_outside(out / "sample_outside.docx")
     make_links(out / "sample_links.docx")
     make_links_bare(out / "sample_links_bare.docx")
+    make_app_style(out / "sample_app_style.docx")
     pdf_done = make_pdfcheck_pdf(out / "sample_pdfcheck.pdf")
     print("written:", out / "sample_full.docx", out / "sample_edge.docx", out / "sample_float.docx",
           out / "sample_notes.docx", out / "sample_pdfcheck.docx", out / "sample_reader.docx",
           out / "sample_float_text.docx", out / "sample_structure.docx", out / "sample_b3_cells.docx",
           out / "sample_b3_tablefig.docx", out / "sample_b3_place.docx", out / "sample_outside.docx",
-          out / "sample_links.docx", out / "sample_links_bare.docx",
+          out / "sample_links.docx", out / "sample_links_bare.docx", out / "sample_app_style.docx",
           out / "sample_pdfcheck.pdf" if pdf_done else "（LibreOffice がないので sample_pdfcheck.pdf は作り直していない）")
     sys.exit(0)

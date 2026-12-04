@@ -77,6 +77,14 @@ SAME_ROLE_WHY = "変換ツールの判断と同じ区切りなので、変える
 ABSTRACT_FIRST_WHY = ("英文要旨の最初の段落を資料の見出しにすると、英文要旨が空になるので使わなかった（資料なら、Word で資料を英文要旨の"
                       "後ろのセクションに分けて変換し直す）")
 TWICE_ROLE_WHY = "同じ段落に区切りの指定が 2 つ以上あり、どれが正しいか決められないので、どれも使わなかった"
+# 「資料見出し」スタイルで決まった資料（0.39.0。plan.app_style_titles・plan.app_misplaced）への区切りの指定を XML に反映しない理由
+# （所有者の決定 5: Word のスタイルで直せるものは AI の回答で直さない。boundary_problem）
+STYLE_APP_WHY = ("「資料見出し」スタイルで資料の見出しにした段落なので、AI の回答では変えない（資料の見出しでなければ、Word でこの段落の"
+                 "スタイルを直して変換し直す）")
+OUTSIDE_APP_WHY = ("引用文献などの後ろの「資料見出し」スタイルの資料の中の段落なので、資料の区切りを指定できない（Word で資料を英文要旨の"
+                   "後ろに移して変換し直す）")
+AFTER_STYLE_APP_WHY = ("前に「資料見出し」スタイルの資料があり、英文要旨はそこで終わっているので、英文要旨の続きにはできない（前の資料の"
+                       "続きなら「資料の本文」）")
 # 依頼の番号での確かめ（check_answer。修正計画 W8 の 4.6）で回答を使わないときの文（AIOutcome.error。推奨の手順 ai_finish は「失敗」）
 OTHER_REQUEST_MSG = ("この回答は、今の原稿より前の原稿（図・表・文献・注の数や並びが違うもの）か、別の論文への回答です。今の依頼文を"
                      " AI に渡し、返ってきた回答を貼り付けてください。")
@@ -378,11 +386,19 @@ def _request_exclusions(plan: ArticlePlan, info) -> list:
 
 
 def _appendix_like(plan: ArticlePlan) -> bool:
-    """資料の始まりを聞くか: 資料がある、英文要旨の段落が 4 つ以上ある、英文の部分に資料の見出しらしい段落がある（修正計画 W8 の 4.1）。"""
+    """資料の始まりを聞くか: 英文要旨の後ろに資料がある、英文要旨の段落が 4 つ以上ある、英文の部分に資料の見出しらしい段落がある
+    （修正計画 W8 の 4.1）。引用文献などの後ろの「資料見出し」スタイルの資料（outside_app_srcs。区切りを指定できない）は数えない。"""
     from .structure import appendix_heading
-    if plan.apps or len(plan.abstract) >= 4:
+    outside = outside_app_srcs(plan)
+    if any(not a.place for a in plan.apps) or len(plan.abstract) >= 4:
         return True
-    return any(plan.region.get(src) in ("front_en", "app") and appendix_heading(_para_text(p)) for src, p in plan.paras.items())
+    return any(plan.region.get(src) in ("front_en", "app") and src not in outside and appendix_heading(_para_text(p))
+               for src, p in plan.paras.items())
+
+
+def _styled_apps(plan: ArticlePlan) -> bool:
+    """英文要旨の後ろに「資料見出し」スタイルの資料の見出しがあるか（依頼文の資料の始まりの説明に、変えられないことを添える。0.39.0）。"""
+    return any(a.styled and not a.place for a in plan.apps)
 
 
 def request_sections(plan: ArticlePlan, info=None, linker=None) -> list:
@@ -413,7 +429,9 @@ def request_sections(plan: ArticlePlan, info=None, linker=None) -> list:
         secs.append(("boxes", "テキストボックスの種類", f"{len(undecided)} 個" if undecided else "", parts))
     parts = frozenset(k for k, has in (("notes", _written_notes(plan)), ("apps", _appendix_like(plan))) if has)
     if parts:
-        secs.append(("boundaries", BOUNDARY_TITLES[parts], "", parts))
+        # styled: 英文要旨の後ろの「資料見出し」スタイルの資料の見出しは変えられないと添える（題名と「次の 2 つ」の数には数えない）
+        more = frozenset({"styled"}) if "apps" in parts and _styled_apps(plan) else frozenset()
+        secs.append(("boundaries", BOUNDARY_TITLES[parts], "", parts | more))
     secs.append(("links", "リンクの取りこぼし", "", ("notes",) if plan.fns else ()))
     n = _name_entries(info)
     if n:
@@ -490,6 +508,9 @@ NOTES_BOUNDARY_TEXT = ("- 注の区切り: 「## 注」は、番号（「1)」�
 APPS_BOUNDARY_TEXT = ("- 資料の始まり: 英文要旨の後ろの資料（付録）が英文要旨に入っているときは、資料の見出しの段落を \"資料の見出し\" に"
                       "します（その段落から後ろが資料になります）。英文要旨の段落が誤って資料の見出しにされているときは \"英文要旨の続き\" に、"
                       "資料の中の文が見出しにされているときは \"資料の本文\" にします。")
+# 英文要旨の後ろに「資料見出し」スタイルの資料の見出しがあるときだけ、APPS_BOUNDARY_TEXT に続ける文（0.39.0。boundary_problem の STYLE_APP_WHY）
+APPS_STYLED_TEXT = ("前の行に「「資料見出し」スタイルの資料の見出しです」とある段落は、Word のスタイルで資料の見出しと決まっているので"
+                    "変えられません（kind を答えません。違うと思ったら notes に書きます）。")
 
 LINKS_TEXT = """本文の中の参照のうち、機械がリンクできなかったものを、リンク先に結びます。「# 機械がリンクできなかった箇所」が主な対象ですが、段落一覧を読んで気づいたものも答えます。
 - kind: "文献"（引用 → B の ID）、"図"（F）、"表"（T）、"注"（fn）、"式"（FD）。
@@ -598,13 +619,13 @@ def request_instructions(sections, stamp: str = "") -> str:
             if more:
                 lines.append("".join(more) + ("どちらも、変えないなら書きません。" if len(more) == 2 else "変えないなら書きません。"))
         elif s.key == "boundaries":
-            what = "次の 2 つだけ" if len(s.parts) == 2 else "次のことだけ"
+            what = "次の 2 つだけ" if len(s.parts - {"styled"}) == 2 else "次のことだけ"
             lines.append(f"段落の役割のうち、あなたの回答で直すのは、Word のスタイルでは直しにくい{what}です（ほかは"
                          f"「{sec['style_fixes'].n}. スタイルの見立て」で提案します）。直した所は、作業する人に知らされます。該当がなければ []。")
             if "notes" in s.parts:
                 lines.append(NOTES_BOUNDARY_TEXT)
             if "apps" in s.parts:
-                lines.append(APPS_BOUNDARY_TEXT)
+                lines.append(APPS_BOUNDARY_TEXT + (APPS_STYLED_TEXT if "styled" in s.parts else ""))
         elif s.key == "links":
             lines.append(LINKS_TEXT)
             if "notes" in s.parts:
@@ -667,6 +688,8 @@ EN_HEADING = "## 英文の部分"
 FIGURES_HEADING = "# 図・表・式の一覧（リンク先）"
 NO_FORMULA_TEXT = "式の番号（FD）はありません。"
 APP_START_TEXT = "（ここから資料。次の段落を、変換ツールが資料の見出しとしました）"
+# 「資料見出し」スタイルで決まった資料の見出しの行の前の 1 行（0.39.0。AI の回答では変えられない。boundary_problem の STYLE_APP_WHY）
+APP_STYLE_START_TEXT = "（ここから資料。次の段落は「資料見出し」スタイルの資料の見出しです。変えられません）"
 # 「## スタイルの一覧」に載せない、Word の既定の英語のスタイル名（設定ファイルにあるのは、原稿に使われたときの読み替えのため）
 WORD_DEFAULT_STYLES = frozenset({"heading 1", "heading 2", "heading 3", "Title", "Subtitle", "Normal", "List Paragraph"})
 BODY_STYLE_DEFAULT = "Body Text"
@@ -796,6 +819,8 @@ def paper_sections(plan: ArticlePlan, info=None, journal=None) -> list:
     fn_tables = {id(node.table) for fn in plan.fns for _, node in fn.tables if node.table is not None}
     secs = {k: [] for k in ("front", "body", "back", "notes", "en")}
     app_titles = {a.title.src for a in plan.apps if a.title is not None}
+    styled = set(plan.app_style_titles)
+    outside = outside_app_srcs(plan)        # 引用文献などの後ろの「資料見出し」スタイルの資料（docx の位置の「## 付記・謝辞・…」に載せる）
     done = set()
     for src, p in plan.paras.items():
         if src in excluded or p.float_id or p.textbox_id:
@@ -820,6 +845,8 @@ def paper_sections(plan: ArticlePlan, info=None, journal=None) -> list:
             if src in fn_paras or t is not None:
                 continue
             key = "notes"           # 注見出しと、どの注にも入らない段落
+        elif region == "app" and src in outside:
+            key = "back"
         elif region in ("front_en", "app"):
             key = "en"
         else:
@@ -831,7 +858,7 @@ def paper_sections(plan: ArticlePlan, info=None, journal=None) -> list:
             continue
         if _shown(p):
             if src in app_titles:
-                secs[key].append(APP_START_TEXT)
+                secs[key].append(APP_STYLE_START_TEXT if src in styled else APP_START_TEXT)
             secs[key].append(para_line(p, base))
     for fn in plan.fns:
         tabs = {}
@@ -2355,6 +2382,11 @@ def boundary_problem(p, plan: ArticlePlan, role: str) -> str:
     why = set_role_problem(p, plan, role)
     if why:
         return why
+    if p.src in plan.app_style_titles:
+        # 「資料見出し」スタイルで決まった資料の見出し（著者の明示）。同じ判断（資料の見出し）だけは「変えるものがない」
+        return SAME_ROLE_WHY if role == "app_heading" else STYLE_APP_WHY
+    if p.src in outside_app_srcs(plan):
+        return OUTSIDE_APP_WHY
     if p.is_blank:
         return BLANK_ROLE_WHY
     if role == "app_heading" and plan.abstract and plan.abstract[0] is p:
@@ -2362,7 +2394,33 @@ def boundary_problem(p, plan: ArticlePlan, role: str) -> str:
     kind = boundary_kind(p, plan, role)
     if not kind:
         return STYLE_ONLY_WHY
+    if kind == "英文要旨の続き" and _after_style_app(p, plan):
+        return AFTER_STYLE_APP_WHY
     return SAME_ROLE_WHY if _same_boundary(p, plan, kind) else ""
+
+
+def outside_app_srcs(plan: ArticlePlan) -> set:
+    """引用文献などの後ろの、「資料見出し」スタイルの資料（plan.app_misplaced で資料にしたもの。structure.Classifier.build_back）の
+    見出しと中の段落の ID。AI の区切りの指定は受け付けず（OUTSIDE_APP_WHY）、依頼文では「## 付記・謝辞・後付けの見出し」に載せる。"""
+    from .structure import Classifier
+    out = set()
+    for app in plan.apps:
+        if app.place:
+            if app.title is not None:
+                out.add(app.title.src)
+            out |= {q.src for c in app.children for q in Classifier.node_paras(c)}
+    return out
+
+
+def _after_style_app(p, plan: ArticlePlan) -> bool:
+    """資料の見出しの段落 p より前（plan.apps の順）に、英文要旨の後ろの「資料見出し」スタイルの資料があるか（あれば、p を英文要旨の
+    続きにすると、スタイルの資料の後ろに英文要旨が戻る）。"""
+    for app in plan.apps:
+        if app.title is p:
+            return False
+        if app.styled and not app.place:
+            return True
+    return False
 
 
 def role_style(journal, role: str) -> str:
