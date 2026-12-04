@@ -154,7 +154,8 @@ def test_styles_and_sections(journal):
     後付けの見出し」。"""
     plan, _, data = _data(FULL, journal)
     styles = _section(data, STYLES_HEADING)[0].split(" / ")
-    assert styles == [k for k in journal.styles if k not in WORD_DEFAULT_STYLES]
+    # 「資料見出し」（役割 app_title）は docx にそのスタイルがあるときだけ載せる（FULL は旧テンプレート。0.39.0）
+    assert styles == [k for k, r in journal.styles.items() if k not in WORD_DEFAULT_STYLES and r != "app_title"]
     assert "Body Text" in styles and "英文要約" in styles and not set(styles) & WORD_DEFAULT_STYLES
     front, en = _ids(_section(data, "## 冒頭")), _ids(_section(data, "## 英文の部分"))
     for a in plan.authors:

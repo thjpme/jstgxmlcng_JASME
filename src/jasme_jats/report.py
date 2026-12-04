@@ -410,48 +410,94 @@ def images_progress(r) -> tuple:
 
 APP_PLACE_TITLE = "「資料見出し」スタイルの段落が、英文要旨の後ろ以外にあります"     # 要確認 app_place の見出し（位置が違うだけのとき）
 APP_SHAPE_TITLE = "図形の中に「資料見出し」スタイルの段落があります"                 # 同じ要確認の、図形の中のものだけのときの見出し
-APP_BOTH_TITLE = "「資料見出し」スタイルの段落の位置を確かめてください"              # 同じ要確認の、両方あるときの見出し
-APP_SHAPE_HOW = ("資料の見出しなら、Word で見出しを図形の外の段落（英文要旨の後ろ）に出して「資料見出し」スタイルを付け、"
-                 "変換し直してください。")
+APP_BOTH_TITLE = "「資料見出し」スタイルの段落を確かめてください"                    # 同じ要確認の、ほかの項目があるとき・2 種類以上のときの見出し
+APP_ABSTRACT = "英文要旨（英文要約）"     # 新しいテンプレートの作業者向けの言い方（app_place の文の初出。旧テンプレートの知らせには使わない）
+
+
+def empty_apps(plan) -> list:
+    """「資料見出し」スタイルの見出しのある資料のうち、中身がないもの（直後に別の資料見出しが来た・文書の最後。0.39.0）。"""
+    return [a for a in plan.apps if a.styled and a.title is not None and not a.children]
+
+
+def app_place_items(r) -> tuple:
+    """要確認 app_place の項目（文の一覧）と見出し。項目がなければ ([], "")。0.39.0。
+
+    - 引用文献などの後ろの資料（plan.app_misplaced の body でないもの）: 資料として出したこと、このままでも登載できること、テンプレートに
+      合わせるときの直し方。
+    - 本文の中のもの（app_misplaced の body）: 資料にしていないこと、資料の見出しなら移す・でなければ本文のスタイルにする、の両方。
+    - 図形の中のもの（plan.app_in_shape）、文字のないもの（plan.app_textless）、中身のない資料（empty_apps）、資料の中の文字だけの
+      後付けの見出し（plan.app_text_heads）。
+    """
+    from .structure import exact_back_heading, loose_back_heading
+    plan = r.plan
+    rows = lambda srcs: [(s, plan.paras[s].text_only()) for s in srcs if s in plan.paras]   # noqa: E731
+    mis = [(s, k) for s, k in plan.app_misplaced.items() if s in plan.paras]
+    as_app = rows([s for s, k in mis if k != "body"])
+    in_body = rows([s for s, k in mis if k == "body"])
+    shape, textless = rows(plan.app_in_shape), rows(plan.app_textless)
+    empty = [a for a in empty_apps(plan)]
+    items, kinds = [], set()
+    if as_app:
+        kinds.add("place")
+        items.append(f"引用文献などの後ろの「資料見出し」スタイルの資料 {len(as_app)} 件（{_para_samples(as_app)}）は、XML に資料（付録）として"
+                     f"出しています。このままでも登載できます。テンプレートに合わせるなら、Word で資料（見出しと中身）を{APP_ABSTRACT}の"
+                     "後ろへ移して、変換し直してください。")
+    if in_body:
+        kinds.add("place")
+        items.append(f"本文の中の「資料見出し」スタイルの段落 {len(in_body)} 件（{_para_samples(in_body)}）は、資料の終わりを決められないので"
+                     f"資料にせず、本文のまま XML に出しています。資料の見出しなら、Word で資料ごと{APP_ABSTRACT}の後ろへ移して変換し直して"
+                     "ください。資料の見出しでなければ、Word でその段落のスタイルを本文のスタイルに直してください。")
+    if shape:
+        kinds.add("shape")
+        items.append(f"図形（テキストボックス・グループ図形）の中の「資料見出し」スタイルの段落 {len(shape)} 件（{_para_samples(shape)}）は、"
+                     "資料の始まりにしていません（図形の中身は今までどおり扱っています）。資料の見出しなら、Word で見出しを図形の外の段落に"
+                     "出して「資料見出し」スタイルを付け、変換し直してください。")
+    if textless:
+        kinds.add("textless")
+        items.append(f"文字のない「資料見出し」スタイルの段落 {len(textless)} 件（{_para_samples(textless)}）は、資料の見出しにしていません"
+                     "（その場所の段落として出しています。引用文献などの後ろでは、そこから見出しのない資料にしています）。画像などの段落に"
+                     "付いたスタイルなら、Word でその段落のスタイルを本文のスタイルに直してください。")
+    for a in empty:
+        kinds.add("empty")
+        items.append(f"資料「{esc(a.title.text_only().strip(), 20)}」（{a.title.src}）に中身がありません（見出しを 2 行に分けて両方に"
+                     "「資料見出し」スタイルを付けた場合は、Word で 1 つの段落にするか、2 行目を本文のスタイルにしてください）。")
+    for src in plan.app_text_heads:
+        if src not in plan.paras:
+            continue
+        text = plan.paras[src].text_only()
+        kinds.add("text_head")
+        kind = exact_back_heading(text) or loose_back_heading(text)
+        style = (_first_style(r.journal, kind, BACK_HEADING_STYLE_DEFAULT.get(kind, "注見出し")) if kind else "")
+        items.append(f"資料の中に「{esc(text.strip(), 20)}」という段落があります（{src}）。後付けの見出しなら、Word でその段落に"
+                     f"{'「' + style + '」' if style else '後付けの見出しの'}スタイルを付けてください。資料の中の文字ならそのままでよい。")
+    if not items:
+        return [], ""
+    if kinds == {"place"}:
+        title = APP_PLACE_TITLE
+    elif kinds == {"shape"}:
+        title = APP_SHAPE_TITLE
+    else:
+        title = APP_BOTH_TITLE
+    return items, title
 
 
 def _app_place_action(r):
-    """「資料見出し」スタイルの段落のうち、資料の見出しとして扱えなかった・位置がテンプレートと違うもの（0.39.0）。なければ None。
+    """「資料見出し」スタイルの段落の確かめ（0.39.0。app_place_items の項目を 1 つの要確認に。項目ごとに分けて書く）。なければ None。
 
-    - テンプレートの位置（英文要旨の後ろ）にないもの（plan.app_misplaced）: 引用文献などの後ろのもの（structure.Classifier.build_back）は
-      資料として出し、本文の中のもの（build_body。本文の表の最初の行のセルのものも）は資料にせず本文のまま出している。
-    - 図形の中のもの（plan.app_in_shape）: 資料の始まりにせず、図形の中身として今までどおり出している（または図の一部として除いている）。
-    どれも XML の文字は docx のまま。直し方は、資料を英文要旨の後ろに移すこと（APP_MOVE_HOW）と、見出しを図形の外に出すこと（APP_SHAPE_HOW）。
-    和文の冒頭のものは、位置を決められない除外（要確認 excluded_unsure）で知らせるので、ここには載せない。
+    どれも XML の文字は docx のまま。和文の冒頭のものは、位置を決められない除外（要確認 excluded_unsure）で知らせるので、ここには
+    載せない。
     """
-    plan = r.plan
-    mis = [(s, k) for s, k in plan.app_misplaced.items() if s in plan.paras]
-    shape = [(s, plan.paras[s].text_only()) for s in plan.app_in_shape if s in plan.paras]
-    if not mis and not shape:
+    items, title = app_place_items(r)
+    if not items:
         return None
-    as_app = [(s, plan.paras[s].text_only()) for s, k in mis if k != "body"]
-    in_body = [(s, plan.paras[s].text_only()) for s, k in mis if k == "body"]
-    n = len(mis) + len(shape)
-    done = []
-    if as_app:
-        done.append(f"引用文献などの後ろの {len(as_app)} 件は、XML では資料（付録）として出しています（{_para_samples(as_app)}）")
-    if in_body:
-        done.append(f"本文の中の {len(in_body)} 件は、資料にせず、XML では本文のまま出しています（{_para_samples(in_body)}）")
-    if shape:
-        done.append(f"図形（テキストボックス・グループ図形）の中の {len(shape)} 件は、資料の始まりにしていません（図形の中身は今までどおり"
-                    f"扱っています。{_para_samples(shape)}）")
-    what = "。".join(done) + "。"
-    how = ((f"テンプレートでは、資料は英文要旨の後ろに置きます。{what}{APP_MOVE_HOW}" if mis else what)
-           + (APP_SHAPE_HOW if shape else ""))
-    title = APP_BOTH_TITLE if mis and shape else (APP_PLACE_TITLE if mis else APP_SHAPE_TITLE)
-    fix = ("Word で資料を英文要旨の後ろに移して" if mis else "") + ("見出しを図形の外の段落にして" if shape else "")
+    n = len(items)
     return Action(
         TO_CHECK, "app_place",
-        top=f"> **要確認: {title}（10 章）。** {how}",
-        checklist=f"- [ ] **{title}**（{n} 件。10 章）: {fix}変換し直す",
+        top=f"> **要確認: {title}（10 章）。**" + "".join(f"\n>\n> - {x}" for x in items),
+        checklist=f"- [ ] **{title}**（{n} 項目。10 章）: 項目ごとに、違っていれば Word で直して変換し直す",
         box_title=title + "（要確認）",
-        box_detail=f"{how}（レポートの冒頭と 10 章）",
-        cli=f"要確認: {title}（レポートの冒頭と 10 章）。{what}docx で{fix.replace('Word で', '')}変換し直すこと")
+        box_detail="（レポートの冒頭と 10 章）" + "".join("\n・" + x for x in items),
+        cli=f"要確認: {title}（レポートの冒頭と 10 章）。" + "".join("\n  " + x for x in items))
 
 
 # PDF と照合しない番号の但し書き（8 章・13.2 で共用）
@@ -2232,6 +2278,9 @@ def _unplaced_action(r):
 # 英文要旨がないため資料も落ちていることの説明（_abstract_missing_action）
 ABSTRACT_MISSING_APP = ("英文要旨がないため、英文の部分の資料（「資料1」などの見出しの段落と表）も位置を決められず、出力していません。"
                         "英文要旨を直すと、資料も出力されます。")
+# 同じ文の、docx に「資料見出し」スタイルがある（新しいテンプレート）ときの形（0.39.0。「資料見出し」スタイルの資料も出していないと分かるように）
+ABSTRACT_MISSING_APP_STYLE = ("英文要旨がないため、英文の部分の資料（「資料見出し」スタイルの見出しの資料も、「資料1」などの見出しの段落と表も）"
+                              "位置を決められず、出力していません。英文要旨を直すと、資料も出力されます。")
 
 
 def _refs_missing_action(r):
@@ -2310,6 +2359,9 @@ def _abstract_missing_action(r):
     head_style = _first_style(r.journal, "abstract_heading", "英文要旨見出し")
     app = (ABSTRACT_MISSING_APP
            if c or any(appendix_heading(plan.paras[s].text_only()) for s in srcs if reason[s] == EN_OTHER_EXCLUDED) else "")
+    styled = any((getattr(r.journal, "styles", None) or {}).get(plan.paras[s].style_name) == "app_title" for s in srcs)
+    if plan.app_style and (app or styled):
+        app = ABSTRACT_MISSING_APP_STYLE        # 新しいテンプレートの docx（0.39.0）。旧テンプレートでは今までの文のまま
     if plan.abstract_heading is None:
         why = f"英文要旨の段落に「{abs_style}」スタイルがなく、見出し（Abstract）にも「{head_style}」スタイルがないため、"
     else:

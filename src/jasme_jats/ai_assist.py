@@ -788,12 +788,16 @@ def _tables(plan: ArticlePlan):
     return labels, cell_of, before
 
 
-def style_names(journal=None) -> list:
-    """「## スタイルの一覧」のスタイル名（雑誌の設定の順。Word の既定の英語の名前を除く。別名も載せる）。"""
+def style_names(journal=None, plan=None) -> list:
+    """「## スタイルの一覧」のスタイル名（雑誌の設定の順。Word の既定の英語の名前を除く。別名も載せる）。
+
+    「資料見出し」スタイル（役割 app_title。0.39.0）は、docx にそのスタイルがあるとき（plan.app_style）だけ載せる（旧版のテンプレートの
+    原稿の依頼文と依頼の番号を 0.38.0 と同じにし、docx にないスタイルを提案させない。plan がなければ載せない）。"""
     if journal is None:
         from .config import JournalConfig
         journal = JournalConfig.load()
-    return [k for k in journal.styles if k not in WORD_DEFAULT_STYLES]
+    has_app = bool(getattr(plan, "app_style", ""))
+    return [k for k, r in journal.styles.items() if k not in WORD_DEFAULT_STYLES and (r != "app_title" or has_app)]
 
 
 def paper_sections(plan: ArticlePlan, info=None, journal=None) -> list:
@@ -878,7 +882,7 @@ def paper_sections(plan: ArticlePlan, info=None, journal=None) -> list:
         if not any(x.startswith("[fn") for x in lines):
             lines.insert(0, lead.rstrip())      # 文字のある段落のない注も、ID は載せる
         secs["notes"] += lines
-    out = [DATA_RULES.format(base=base), "", STYLES_HEADING, " / ".join(style_names(journal))]
+    out = [DATA_RULES.format(base=base), "", STYLES_HEADING, " / ".join(style_names(journal, plan))]
     for key, heading in (("front", FRONT_HEADING), ("body", BODY_HEADING), ("back", BACK_HEADING), ("notes", NOTES_HEADING)):
         if secs[key]:
             out += ["", heading] + secs[key]
@@ -2520,6 +2524,9 @@ def style_fixes(data, plan: ArticlePlan, outcome: AIOutcome, journal=None):
     （journal.styles。英文要旨の提案〈report._abstract_missing_action〉に使う）。
     """
     styles = getattr(journal, "styles", None) or {}
+    if not plan.app_style:
+        # docx に「資料見出し」スタイルがない（旧版のテンプレート）: 依頼文の一覧に載せないので、提案も受け入れない（how だけを使う）
+        styles = {k: r for k, r in styles.items() if r != "app_title"}
     seen = set()
     for it in _items(data, "style_fixes", ("src", "head", "verdict", "style", "how", "reason", "confidence"), {},
                      outcome, _style_rec):

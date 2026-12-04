@@ -9,6 +9,7 @@
 - docx に「資料見出し」スタイルがあるのに資料の見出しを推定で始めたときは、要確認 style_check にスタイルを付ける提案を載せる。
 架空の docx（make_fixtures.make_app_style）と、学会のテンプレートの 2026-12 の版（tests/fixtures/JASME_template_202612.docx）で確かめる。
 """
+import pytest
 from lxml import etree
 
 import answers
@@ -126,10 +127,12 @@ def test_sample_app_style(meta, journal, tmp_path):
     assert [d for d in plan.decisions if d.src == two.title.src and "資料の見出しとした" in d.message]
     sus = [s for s in plan.style_suspects if s.kind == "app_style"]
     assert [s.src for s in sus] == [two.title.src] and "「資料見出し」" in sus[0].how
+    assert sus[0].detail.startswith("この段落は「資料見出し」スタイルではないので")
     # 位置の要確認（資料として出したこと・Word での直し方）
     act = _act(res, "app_place")
     assert act.level == TO_CHECK and act.box_title == APP_PLACE_TITLE + "（要確認）"
-    assert "資料（付録）として出しています" in act.box_detail and "英文要旨の後ろ" in act.box_detail
+    assert "XML に資料（付録）として出しています" in act.box_detail and "このままでも登載できます" in act.box_detail
+    assert "英文要旨（英文要約）の後ろへ移して" in act.box_detail
 
 
 def test_back_app_ends_at_back_heading(meta, journal, tmp_path):
@@ -176,7 +179,9 @@ def test_body_style_paragraph_stays_body(meta, journal, tmp_path):
     body_text = "".join(_xml(res).find("body").itertext())
     assert "資料B　本文の中の見出し" in body_text and "２．おわりに" in body_text
     act = _act(res, "app_place")
-    assert act.level == TO_CHECK and "本文のまま出しています" in act.box_detail
+    assert act.level == TO_CHECK and "本文のまま XML に出しています" in act.box_detail
+    assert "資料ごと英文要旨（英文要約）の後ろへ移して" in act.box_detail and "本文のスタイルに直して" in act.box_detail
+    assert [d for d in plan.decisions if d.src == cell and "資料にせず" in d.message]
     assert [d for d in plan.decisions if d.src == head and "資料にせず" in d.message]
 
 
@@ -283,3 +288,134 @@ def test_back_table_starts_app(meta, journal, tmp_path):
     assert len(plan.refs) == 1
     assert _apps(res)[0][0] == "" and "参考資料E：架空の表" in _apps(res)[0][1] and "表の後ろの段落。" in _apps(res)[0][1]
     assert _src(plan, "参考資料E：架空の表") in plan.app_misplaced
+
+
+# ----------------------------------------------------------------------------- 点検 1 回目の指摘（M1・S1〜S6）
+def _image_doc(path, where):
+    """文字のない（画像だけの）「資料見出し」スタイルの段落を、英文要旨の後ろ（where="en"）か引用文献の後ろ（"back"）に置いた docx。"""
+    b = mf.Builder()
+    b.styles_extra.append(mf.APP_STYLE)
+    rid = b.add_image("x.png", mf.png_bytes("Img", size=(400, 200)))
+    parts = [para(A, mf.drawing(rid, 1800000, 900000, 331)), para(S["body"], "画像の後ろの段落。")]
+    out = mf.front_ja(b, "画像だけの見出しの点検", "―架空―", [("架空大学", "試験　六郎")])
+    out += [para(S["sec1"], "１．はじめに"), para(S["body"], "本文（試験, 2024）。")]
+    out += [para(S["ref_head"], "引用および参考文献"), para(S["ref"], "試験六郎（2024）．「小さな論文」．『架空誌』，第5巻，pp.9-10．")]
+    out += parts if where == "back" else []
+    out += mf.front_en(b, "Title", "Sub", [("Rokuro SHIKEN", "Fictional University")], ["This is a fictional abstract."])
+    out += mf.tail(b, appendix=parts if where == "en" else None)
+    b.save(path, out)
+    return path
+
+
+@pytest.mark.parametrize("where", ["en", "back"])
+def test_image_only_style_paragraph_not_title(meta, journal, tmp_path, where):
+    """M1: 文字のない（画像だけの）「資料見出し」スタイルの段落は資料の見出しにしない。英文要旨の後ろの資料の前なら今までの扱い
+    （英文要旨の段落の画像）、引用文献の後ろなら、そこから見出しのない資料を始めて中身の図にする（引用文献の段落にすると画像を
+    入れる場所がなくなる）。画像は落とさない。要確認 app_place の「文字のない」項目。"""
+    res = _convert(_image_doc(tmp_path / f"{where}.docx", where), meta, journal, tmp_path / where)
+    _ok(res)
+    plan = res.plan
+    src = next(s for s, p in plan.paras.items() if p.images and plan.region.get(s) in ("front_en", "app"))
+    assert plan.app_textless == [src]
+    assert not res.lost_images
+    assert _xml(res).find(".//app/title/inline-graphic") is None
+    if where == "back":
+        assert len(plan.apps) == 1 and plan.apps[0].title is None and plan.apps[0].place == "refs"
+        assert _xml(res).find(".//app/fig") is not None and len(plan.refs) == 1
+    else:
+        assert not plan.apps and any(q.src == src for q in plan.abstract)
+    act = _act(res, "app_place")
+    assert act is not None and "文字のない「資料見出し」スタイルの段落" in act.box_detail
+
+
+def test_request_unchanged_for_old_template(journal):
+    """S1: 旧テンプレートの docx の依頼文には「資料見出し」を載せない（依頼文と依頼の番号が 0.38.0 と同じ。0.38.0 との比べは手元で
+    確かめた）。新しいテンプレートの docx には載せる。"""
+    from conftest import STRUCTURE
+    req_old, plan_old = answers.request_of(STRUCTURE, journal)
+    assert "資料見出し" not in req_old.data and "資料見出し" not in ai_assist.style_names(journal, plan_old)
+    assert "資料見出し" not in ai_assist.style_names(journal)
+    req_new, _ = answers.request_of(APP_DOC, journal)
+    lines = req_new.data.splitlines()
+    assert "資料見出し" in lines[lines.index(ai_assist.STYLES_HEADING) + 1].split(" / ")
+
+
+def test_style_fix_app_style_only_when_defined(journal):
+    """S1: docx に「資料見出し」スタイルがない（旧テンプレート）ときは、AI の「資料見出し」の提案のスタイル名を受け入れない。"""
+    from conftest import STRUCTURE
+    from jasme_jats.ai_assist import AIOutcome, style_fixes
+    for path, ok in ((STRUCTURE, False), (APP_DOC, True)):
+        _, plan = answers.request_of(path, journal)
+        src = next(s for s, p in plan.paras.items() if p.text_only().strip() and plan.region.get(s) == "body")
+        out = AIOutcome(mode="manual")
+        data = {"style_fixes": [{"src": src, "head": "", "verdict": "直す", "style": "資料見出し", "how": "",
+                                 "reason": "x", "confidence": "高"}]}
+        style_fixes(data, plan, out, journal)
+        assert [f.style for f in out.style_fixes] == (["資料見出し"] if ok else [])
+
+
+def test_empty_app_reported(meta, journal, tmp_path):
+    """S2: スタイルの資料見出しの直後に別の資料見出し（段落・最初の行のセルがスタイルの表）が来て中身が空の資料と、文書の最後の
+    中身のない資料見出しは、XML は変えずに要確認 app_place で知らせる。"""
+    app = [para(A, "資料1　一つ目"), para(A, "資料2　二つ目"), mf.app_table(para(A, "参考資料3：表")), para(A, "資料4　最後")]
+    res = _convert(mf.make_app_style(tmp_path / "e.docx", refs=[], appendix=app), meta, journal, tmp_path / "o")
+    _ok(res)
+    assert [t for t, _ in _apps(res)] == ["資料1　一つ目", "資料2　二つ目", "", "資料4　最後"]
+    act = _act(res, "app_place")
+    for t in ("資料1　一つ目", "資料2　二つ目", "資料4　最後"):
+        assert f"資料「{t}」" in act.box_detail
+    assert act.box_detail.count("に中身がありません") == 3 and "2 行目を本文のスタイル" in act.box_detail
+
+
+def test_back_text_app_same_as_moved(meta, journal, tmp_path):
+    """S3(a): 引用文献の後ろのスタイルの資料の中の「資料2　…」（スタイルなし）は、英文要旨の後ろと同じく次の資料を始める
+    （推定の記録と app_style の提案も同じ）。資料を英文要旨の後ろに移した docx と XML の資料が同じ。"""
+    parts = [para(A, "資料1　後付け"), para(S["body"], "中身1。"), para(S["body"], "資料2　文字の形の見出し"), para(S["body"], "中身2。")]
+    back = _convert(mf.make_app_style(tmp_path / "b.docx", refs=parts, appendix=[]), meta, journal, tmp_path / "b")
+    moved = _convert(mf.make_app_style(tmp_path / "m.docx", refs=[], appendix=parts), meta, journal, tmp_path / "m")
+    _ok(back)
+    assert _apps(back) == _apps(moved) == [("資料1　後付け", "中身1。"), ("資料2　文字の形の見出し", "中身2。")]
+    assert etree.tostring(_xml(back).find(".//app-group")) == etree.tostring(_xml(moved).find(".//app-group"))
+    for res in (back, moved):
+        two = res.plan.apps[1].title.src
+        assert [d for d in res.plan.decisions if d.src == two and "資料の見出しとした" in d.message]
+        assert [s.src for s in res.plan.style_suspects if s.kind == "app_style"] == [two]
+    assert [a.place for a in back.plan.apps] == ["refs", "refs"]
+    assert back.plan.apps[1].title.src in ai_assist.outside_app_srcs(back.plan)
+
+
+def test_text_back_heading_in_back_app(meta, journal, tmp_path):
+    """S3(b): 引用文献の後ろの資料の中の文字だけの「付記」は資料の中身のまま出し、要確認 app_place で見出しのスタイルを案内する。"""
+    refs = [para(A, "資料1　後付け"), para(S["body"], "資料の中身。"), para(S["body"], "付記"), para(S["body"], "付記の本文？")]
+    res = _convert(mf.make_app_style(tmp_path / "n.docx", refs=refs, appendix=[]), meta, journal, tmp_path / "o")
+    _ok(res)
+    assert res.plan.notes is None and "付記の本文？" in _apps(res)[0][1]
+    assert res.plan.app_text_heads == [_src(res.plan, "付記")]
+    act = _act(res, "app_place")
+    assert act.box_title == APP_BOTH_TITLE + "（要確認）"
+    assert "資料の中に「付記」という段落があります" in act.box_detail and "「付記見出し」スタイル" in act.box_detail
+
+
+def test_second_back_app_keeps_place(meta, journal, tmp_path):
+    """S5: 引用文献の後ろの 2 つ目からのスタイルの資料も、場所は引用文献（「後付けの後ろに」にならない）。"""
+    refs = [para(A, "資料1　一つ目"), para(S["body"], "中身1。"), para(A, "資料2　二つ目"), para(S["body"], "中身2。"),
+            mf.app_table(para(A, "参考資料3：表"))]
+    res = _convert(mf.make_app_style(tmp_path / "t.docx", refs=refs, appendix=[]), meta, journal, tmp_path / "o")
+    plan = res.plan
+    assert [a.place for a in plan.apps] == ["refs"] * 3
+    assert set(plan.app_misplaced.values()) == {"refs"} and len(plan.app_misplaced) == 3
+    assert not [w for w in plan.warnings if "後付けの後ろ" in w]
+
+
+def test_fn_span_stops_in_back_app(journal, tmp_path):
+    """feed_fn_span: 引用文献の後ろの資料の中の文字だけの「注」で、「注見出し」にしたときの数え（plan.fn_guess_span）を再開しない
+    （build_back は資料の中の「注」で資料を切らない）。資料の中の「注」は fn_guess_notes に数えない。"""
+    from jasme_jats.docx_reader import read_docx
+    body = [para(S["sec1"], "１．はじめに"), para(S["body"], "本文である（試験, 2024）。"), para(S["body"], "注"),
+            para(S["body"], "1) 架空の注である。")]
+    refs = [para(A, "資料1　後付け"), para(S["body"], "注"), para(S["body"], "資料の中の段落。")]
+    path = mf.make_app_style(tmp_path / "s.docx", body=body, refs=refs, appendix=[])
+    plan = classify(read_docx(path), journal)
+    (note,) = plan.fn_guess_span
+    assert plan.fn_guess_span[note] == [_src(plan, "1) 架空の注である。")]
+    assert plan.fn_guess_notes == [note]

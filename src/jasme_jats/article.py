@@ -241,9 +241,11 @@ class BackSec:
 class AppNode:
     title: Optional[Para]
     children: list = field(default_factory=list)
-    # 「資料見出し」スタイルで始めた資料か（見出しの段落か、最初の行のセルにそのスタイルの段落がある表から。0.39.0。AI の回答で変えない）
+    # 「資料見出し」スタイルで始めた資料か（見出しの段落か、最初の行のセルにそのスタイルの段落がある表、文字のないそのスタイルの段落から。
+    # 0.39.0。AI の回答で変えない）
     styled: bool = False
-    # テンプレートの位置（英文要旨の後ろ）にない資料の、場所の鍵（引用文献などの後ろは refs・fn・notes・ack・back。英文要旨の後ろは ''）
+    # テンプレートの位置（英文要旨の後ろ）にない資料の、場所の鍵（引用文献などの後ろは refs・fn・notes・ack・back。英文要旨の後ろは ''）。
+    # 引用文献などの後ろの資料の中から次の資料を始めたときは、前の資料の場所を引き継ぐ
     place: str = ""
 
 
@@ -396,6 +398,12 @@ class ArticlePlan:
     # 図形（テキストボックス・グループ図形）の中の「資料見出し」スタイルの段落 ID。資料の始まりにしない（図形の中身の扱いは今までどおり）。
     # 要確認 app_place で、Word で見出しを図形の外の段落にするよう知らせる
     app_in_shape: list = field(default_factory=list)
+    # 文字のない（画像だけなどの）「資料見出し」スタイルの段落 ID。資料の見出しにせず、その場所の扱いで出す（引用文献などの後ろで資料の
+    # 前なら、そこから見出しのない資料を始めて中身にする）。要確認 app_place
+    app_textless: list = field(default_factory=list)
+    # 引用文献などの後ろの資料の中の、文字だけの後付けの見出し（「付記」「注」など。back_heading_by_text）の段落 ID。資料の中身のまま
+    # 出し、要確認 app_place で、後付けの見出しならそのスタイルを付けるよう知らせる
+    app_text_heads: list = field(default_factory=list)
     # 引用文献の中の、年の読めない段落が続く所の最初の段落 ID（refparse.ref_continuations。資料の中身の疑い。要確認 app_after_refs の 1 行。C001）
     ref_yearless_runs: list = field(default_factory=list)
     # 前の文献の続きの疑いの文献の段落 ID（refparse.ref_continuations。3 章の「どこからもリンクされていない文献」の添え書き。C026）
