@@ -1,7 +1,7 @@
 # テンプレートのスタイルと JATS 要素の対応
 
-テンプレート: `tests/fixtures/JASME_template_202612.docx`（2026-12 の版。学会の元の名前は JASME_template_202612.docx。「資料見出し」スタイルが加わり、
-英文要旨のスタイルの名前が「英文要約見出し」「英文要約」、「注本文」スタイルがない〈後の版で戻る予定〉）と、旧版の `tests/fixtures/JASME_template_20261009.docx`
+テンプレート: `tests/fixtures/JASME_template_20261228.docx`（2026-12 の版。学会の元の名前は JASME_template_20261228.docx。「資料見出し」スタイルが加わり、
+英文要旨のスタイルの名前が「英文要約見出し」「英文要約」。「注本文」スタイルは旧版と同じく番号を手で打つ形で、違いはインデントと基準スタイル〈本文〉だけ）と、旧版の `tests/fixtures/JASME_template_20261009.docx`
 （当面はこの版の原稿も来るので、どちらにも対応する）。対応表の実体は `src/jasme_jats/data/jasme.toml` の `[styles]`。
 スタイルは「名前」で照合する（Word の内部 ID ではない）。テンプレートを元に作ったスタイル（基準スタイル）も、基準をたどって照合する。
 

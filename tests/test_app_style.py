@@ -7,7 +7,9 @@
   XML に出るか、理由付きで除外に記録される）。
 - AI の回答では、スタイルで決まった資料の見出しを取り消せない・変えられない。
 - docx に「資料見出し」スタイルがあるのに資料の見出しを推定で始めたときは、要確認 style_check にスタイルを付ける提案を載せる。
-架空の docx（make_fixtures.make_app_style）と、学会のテンプレートの 2026-12 の版（tests/fixtures/JASME_template_202612.docx）で確かめる。
+架空の docx（make_fixtures.make_app_style）と、学会のテンプレートの 2026-12 の版（tests/fixtures/JASME_template_20261228.docx）で確かめる。
+テンプレートの 2026-12 の版そのものの変換（資料・注。0.39.1）もここで確かめる: 「注本文」スタイルは番号を手で打つ形（旧テンプレートと
+同じ。違いはインデントと基準スタイルだけ）で、番号の後ろに空白がない「1)注の…」も空白のある「2) …」も注の始まりになる。
 """
 import pytest
 from lxml import etree
@@ -98,6 +100,66 @@ def test_old_template_unchanged_rules(meta, journal, tmp_path):
     assert not res.plan.app_style_titles
     from jasme_jats.docx_reader import read_docx
     assert "資料見出し" not in {s.name for s in read_docx(TEMPLATE).styles.values()}
+
+
+def _fn_group(res) -> bytes:
+    return etree.tostring(_xml(res).find(".//fn-group"), encoding="utf-8")
+
+
+def test_new_template_notes(meta, journal, tmp_path):
+    """テンプレートの 2026-12 の版そのものの注（0.39.1）: 「注本文」スタイルに自動番号はなく（番号は手で打つ）、「注本文」の 2 段落
+    「1) …」「2) …」がそれぞれ注 fn1・fn2 になり、本文の上付きの「1)」「2)」から fn1・fn2 にリンクされる。注の要確認は出ない。"""
+    from jasme_jats.docx_reader import read_docx
+    doc = read_docx(TEMPLATE_NEW)
+    fn_style = next(sid for sid, st in doc.styles.items() if st.name == "注本文")
+    assert doc.styles[fn_style].num is None and journal.styles["注本文"] == "fn"
+    res = _convert(TEMPLATE_NEW, meta, journal, tmp_path)
+    plan = res.plan
+    assert [(f.fid, f.number, [(q.style_name, q.text_only()[:9]) for q in f.paras]) for f in plan.fns] == [
+        ("fn1", 1, [("注本文", "1) 上付き記号に")]), ("fn2", 2, [("注本文", "2) 注の内容は「")])]
+    assert all(not q.autonum for f in plan.fns for q in f.paras)
+    fns = _xml(res).findall(".//fn-group/fn")
+    assert [(f.get("id"), "".join(f.find("p").itertext())[:9], len(f.findall("p"))) for f in fns] == [
+        ("fn1", "1) 上付き記号に", 1), ("fn2", "2) 注の内容は「", 1)]
+    xrefs = [(x.get("rid"), "".join(x.itertext())) for x in _xml(res).iter("xref") if x.get("ref-type") == "fn"]
+    assert xrefs == [("fn1", "1)"), ("fn2", "2)")]
+    assert _act(res, "note_unlinked") is None and _act(res, "note_overlap") is None
+    assert res.fidelity.ok and res.fidelity.final_ok and res.dtd_valid
+
+
+def test_note_marks_with_and_without_space(meta, journal, tmp_path):
+    """手で打った注の番号は、後ろに空白がない「1)注…」でも空白のある「2) …」でも注の始まりになり、本文の上付きの「1)」「2)」から
+    リンクされる（テンプレートの 2026-12 の版の作りかけの見本にあった 2 つの形）。"""
+    def body(b):
+        return [para(S["sec1"], "１．はじめに"), para(S["body"], "本文の文である", mf.run("1)", sup=True), "。次の文である",
+                                                        mf.run("2)", sup=True), "。"),
+                para(S["fn_head"], "注"), para(S["fn_body"], "1)空白のない番号の注。"), para(S["fn_body"], "2) 空白のある番号の注。")]
+    path = tmp_path / "marks.docx"
+    mf.make_article(path, "注の番号の検証用文書", body)
+    res = _convert(path, meta, journal, tmp_path / "o")
+    _ok(res)
+    assert [(f.fid, f.number) for f in res.plan.fns] == [("fn1", 1), ("fn2", 2)]
+    xrefs = [(x.get("rid"), "".join(x.itertext())) for x in _xml(res).iter("xref") if x.get("ref-type") == "fn"]
+    assert xrefs == [("fn1", "1)"), ("fn2", "2)")]
+    assert _act(res, "note_unlinked") is None
+
+
+def test_new_and_old_template_notes_are_read_alike(meta, journal, tmp_path):
+    """テンプレートの 2026-12 の版と旧版（20261009）の「注本文」の違いは、インデント・基準スタイル（本文 / 標準）・文字の書式だけで、
+    注の読み取りは変わらない: 同じ文字の注を旧版の「注本文」で書いた docx の注の一覧（fn-group）は、新しい版のものと同じ XML になる。"""
+    new = _convert(TEMPLATE_NEW, meta, journal, tmp_path / "new")
+    paras = [q for f in new.plan.fns for q in f.paras]
+    assert [q.style_name for q in paras] == ["注本文", "注本文"]
+
+    def body(b):
+        return [para(S["sec1"], "１．はじめに"),
+                para(S["body"], "本文の文である", mf.run("1)", sup=True), "。次の文である", mf.run("2)", sup=True), "。"),
+                para(S["fn_head"], "注")] + [para(S["fn_body"], *[mf.run(a.text, sup="sup" in a.fmt) for a in q.atoms]) for q in paras]
+    path = tmp_path / "old.docx"
+    mf.make_article(path, "注の読み取りの比べ", body)
+    old = _convert(path, meta, journal, tmp_path / "old")
+    _ok(old)
+    assert _fn_group(old) == _fn_group(new)
 
 
 # ----------------------------------------------------------------------------- 見本（sample_app_style.docx）

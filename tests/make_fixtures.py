@@ -2163,7 +2163,7 @@ def front_variant(path, kind="ok", authors=(("架空大学", "試験\u3000六郎
 
 
 # ----------------------------------------------------------------------------- 「資料見出し」スタイル（0.39.0）
-# テンプレートの 2026-12 の版（tests/fixtures/JASME_template_202612.docx）に加わった段落スタイル「資料見出し」（役割 app_title）。
+# テンプレートの 2026-12 の版（tests/fixtures/JASME_template_20261228.docx）に加わった段落スタイル「資料見出し」（役割 app_title）。
 # fixture は旧テンプレートから作るので、同じ名前のスタイル（本文〈Body Text〉が基準）を styles.xml に足す
 APP_STYLE_ID = "appTitle"
 APP_STYLE = (f'<w:style w:type="paragraph" w:customStyle="1" w:styleId="{APP_STYLE_ID}"><w:name w:val="資料見出し"/>'

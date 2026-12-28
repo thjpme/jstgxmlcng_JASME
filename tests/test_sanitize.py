@@ -131,6 +131,7 @@ def _dirty_docx(tmp_path):
                 s = s.replace("</cp:coreProperties>", "<dc:title>架空の題目</dc:title></cp:coreProperties>")
         elif name == "docProps/app.xml":
             s = re.sub(r"<Company>.*?</Company>|<Company/>", "<Company>架空会社</Company>", s)
+            s = re.sub(r"<Template>.*?</Template>", r"<Template>C:\\Users\\someone\\Dropbox\\架空\\t.dotx</Template>", s)
             s = re.sub(r"<TitlesOfParts>.*?</TitlesOfParts>",
                        '<TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>架空の題目</vt:lpstr></vt:vector></TitlesOfParts>', s, flags=re.S)
         elif name == "word/document.xml":
@@ -173,6 +174,8 @@ def test_sanitize_removes_personal_info_and_keeps_text(tmp_path, journal, meta):
                 assert not el.text
         app = z.read("docProps/app.xml").decode("utf-8")
         assert "架空会社" not in app and "架空の題目" not in app
+        # もとにしたテンプレートは、パソコンの中のパス（利用者の名前が入る）を除いてファイル名だけにする
+        assert re.search(r"<Template>(.*?)</Template>", app).group(1) == "t.dotx"
         titles = re.search(r"<TitlesOfParts>(.*?)</TitlesOfParts>", app, re.S).group(1)
         assert "<vt:lpstr" in titles and not any(re.findall(r"<vt:lpstr>(.*?)</vt:lpstr>", titles))
         # 残った関係の内部のターゲットと Override の PartName はすべて ZIP にある

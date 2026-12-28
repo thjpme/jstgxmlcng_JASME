@@ -671,13 +671,17 @@ python -m pytest
 - GitHub Actions（`.github/workflows/test.yml`）で push のたびに実行される。
 
 `tests/fixtures/JASME_template_20261009.docx` は学会のテンプレートから、`tools/sanitize_docx.py` で個人情報を取り除いたもの（本文の文字は同一。
-0.30.0 で新しい sanitize で取り除き直し、fixture を作り直した）。`tests/fixtures/JASME_template_202612.docx` は 2026-12 の版のテンプレート（学会の名前は
-JASME_template_202612.docx。「資料見出し」スタイルが加わり、英文要旨のスタイルの名前が「英文要約見出し」「英文要約」、「注本文」スタイルがない〈後の版で戻る予定〉）を
-同じく sanitize で整えたもの（0.39.0。コメント・people.xml・文書のプロパティの作成者が消えたことを確かめた）。旧版の原稿も当面来るので両方を残す。
+0.30.0 で新しい sanitize で取り除き直し、fixture を作り直した）。`tests/fixtures/JASME_template_20261228.docx` は 2026-12 の版のテンプレート（学会の名前は
+JASME_template_20261228.docx。「資料見出し」スタイルが加わり、英文要旨のスタイルの名前が「英文要約見出し」「英文要約」。「注本文」スタイルは旧版と同じく番号を
+手で打つ形〈自動番号なし〉で、違いはインデントと基準スタイル〈本文〉だけ。見本の注は「注本文」スタイルの「1) …」「2) …」の 2 件で、本文の上付きの
+「1)」「2)」から参照される）を同じく sanitize で整えたもの（0.39.1。コメント・people.xml・customXml・文書のプロパティの作成者と、app.xml の
+Template のパスが消えたことを確かめた。0.39.0 で入れた 12 月初めの途中の版 JASME_template_202612.docx は配布されなかったので削除した）。
+旧版の原稿も当面来るので両方を残す。
 `tests/make_fixtures.py` の fixture は今までどおり旧版から作り（作り直しても既存の fixture の中身が変わらないように）、「資料見出し」スタイルが要る見本
 （`make_app_style`）だけ、同じ名前のスタイル（`APP_STYLE`）を styles.xml に足す。sanitize が取り除くのは、コメント、変更履歴の作成者の名前（「作成者」にする。
 このツールの作成者名 `pdfdocx.AUTHOR` は残す）、ヘッダー/フッターの文字（ページ番号のフィールドは残す）、customXml、テンプレートのパス
-（`w:attachedTemplate`）、文書のプロパティ（作成者・題目など。app.xml の Company・TitlesOfParts も）と縮小画像（`docProps/thumbnail.*`）。
+（`w:attachedTemplate`）、文書のプロパティ（作成者・題目など。app.xml の Company・TitlesOfParts も。app.xml の Template はパソコンの中のパスを除いて
+ファイル名だけにする〈0.39.1〉）と縮小画像（`docProps/thumbnail.*`）。
 入力と同じファイルは出力に指定できず、一時ファイルに書いて本文の文字と画像の名前が同じことを確かめてから置き換える（詳しくはツールの docstring）。
 新しい docx をリポジトリに加えるときも、このツールを通すこと。テンプレートを整え直すときの手順:
 

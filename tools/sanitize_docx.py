@@ -11,7 +11,8 @@
 取り除く要素・属性: 本文・脚注・文末脚注のコメントの範囲と参照、`w:attachedTemplate` とその関係（テンプレートのパス）、
 ヘッダー/フッターの文字のラン（ページ番号のフィールド PAGE・NUMPAGES・SECTIONPAGES の結果は残す）。
 空にするもの: 文書のプロパティの作成者・最終更新者・題目・主題・説明・キーワード・分類、app.xml の Company・Manager・
-HyperlinkBase と TitlesOfParts の文字列、`w:initials`。
+HyperlinkBase と TitlesOfParts の文字列、`w:initials`。app.xml の Template（もとにしたテンプレート）は、パソコンの中のパス
+（「C:\\Users\\…\\」。利用者の名前が入る）を除いてファイル名だけにする。
 置き換えるもの: 変更履歴などの `w:author`（`pdfdocx.AUTHOR` 以外）を「作成者」にする。`pdfdocx.AUTHOR` は、このツールの
 変更履歴を作成者名で見分ける処理（`fidelity._ours` ほか）のために残す。
 取り除かないもの: `w:rsid*`、`w14:paraId`、変更履歴の `w:date`、本文の `w:customXml` 要素（本文の文字を包むもの）、
@@ -55,6 +56,11 @@ CT_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 
 def _dropped(name: str) -> bool:
     return bool(COMMENT_PARTS.match(name) or DROP_PARTS.match(name))
+
+
+def _basename(path: str) -> str:
+    """パス（Windows の「\\」区切り・「/」区切りのどちらも）のファイル名。区切りがなければそのまま。"""
+    return re.split(r"[\\/]", path)[-1]
 
 
 def _rel_target(rels_name: str, target: str) -> str:
@@ -165,6 +171,11 @@ def clean_part(name: str, data: bytes) -> bytes:
         for el in targets:
             if el.text:
                 el.text = None
+                changed = True
+        for el in root.iter(APP_NS + "Template"):
+            base = _basename(el.text or "")
+            if base != (el.text or ""):
+                el.text = base or None
                 changed = True
         return _bytes(root) if changed else data
     return data
